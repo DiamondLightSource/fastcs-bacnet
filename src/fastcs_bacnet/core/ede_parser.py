@@ -2,6 +2,8 @@ import csv
 import ipaddress
 import math
 import re
+from collections import defaultdict
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,7 +11,6 @@ import pandas
 from bacpypes3.primitivedata import ObjectType
 from dls_bms.bms import (
     checkPvNameLength,
-    checkUniquePvNames,
     createPvName,
     getBMSConfig,
     getIniFile,
@@ -20,7 +21,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
-from fastcs_bacnet.core.pv_mapping import PvMappingEntry, pv_names_dict
+from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 
 # The default port all BACnet devices use by convention
 # 47808 is BAC0 in hex
@@ -51,6 +52,10 @@ REQUIRED_HEADINGS = (
 # Only the analog and binary input, output and value types are supported
 MAX_OBJECT_TYPE = 5
 
+# Most duplicates listed in an error message, so a badly broken file does not
+# give an unreadable one
+MAX_DUPLICATES_LISTED = 10
+
 
 class IpMappingError(ValueError):
     """Raised when the Device to IP mapping file is invalid or incomplete"""
@@ -58,6 +63,45 @@ class IpMappingError(ValueError):
 
 class EdeFormatError(ValueError):
     """Raised when an EDE file does not have the expected headings or values"""
+
+
+class DuplicatePvNameError(ValueError):
+    """Raised when more than one object in an EDE file is given the same PV name"""
+
+
+def _duplicates_message(
+    description: str, rows_by_key: dict[str, list[int]], file_path: str
+) -> str | None:
+    """
+    Describe the keys that more than one row of an EDE file has, or return None
+    if there are none
+
+    description: what the keys are, e.g. "PV name"
+    rows_by_key: the rows (numbered from 1) that have each key
+    """
+    duplicates = [
+        f"{key} (rows {', '.join(str(row) for row in rows)})"
+        for key, rows in rows_by_key.items()
+        if len(rows) > 1
+    ]
+    if not duplicates:
+        return None
+
+    listed = "; ".join(duplicates[:MAX_DUPLICATES_LISTED])
+    unlisted = len(duplicates) - MAX_DUPLICATES_LISTED
+    more = f"; and {unlisted} more" if unlisted > 0 else ""
+    return (
+        f"{len(duplicates)} {description}(s) appear more than once in EDE file "
+        f"{file_path}: {listed}{more}"
+    )
+
+
+def _rows_by_key(keyed_rows: list[tuple[Hashable, int]]) -> dict[str, list[int]]:
+    """Group rows by key, with each key as a string for error messages"""
+    rows_by_key: dict[str, list[int]] = defaultdict(list)
+    for key, row in keyed_rows:
+        rows_by_key[str(key)].append(row)
+    return rows_by_key
 
 
 @dataclass(frozen=True)
@@ -147,7 +191,9 @@ def read_ede(file_path: str) -> list[EdeObject]:
     and columns added or reordered, without changing this code. Blank rows, and
     rows starting with "#" (comments in the EDE format), are skipped.
 
-    Raises EdeFormatError if the headings are missing or a value is invalid.
+    Raises EdeFormatError if the headings are missing, a value is invalid, or an
+    object (the same device, object type and object instance) appears more than
+    once.
     """
     data = pandas.read_excel(
         file_path,
@@ -202,6 +248,22 @@ def read_ede(file_path: str) -> list[EdeObject]:
                 description=cell(row, DESCRIPTION_HEADING),
             )
         )
+
+    duplicates = _duplicates_message(
+        "object (device, object-type, object-instance)",
+        _rows_by_key(
+            [
+                (
+                    (obj.device_instance, obj.object_type, obj.object_instance),
+                    obj.row,
+                )
+                for obj in objects
+            ]
+        ),
+        file_path,
+    )
+    if duplicates:
+        raise EdeFormatError(duplicates)
 
     return objects
 
@@ -277,12 +339,14 @@ def parse_ede(
     ip_mapping: Dictionary mapping a Device ID to its IPv4 address. Every device
         in the EDE file must be present.
 
-    Raises EdeFormatError if the EDE file is invalid, and IpMappingError if any
-    device in the EDE file is not in ip_mapping
+    Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
+    device in the EDE file is not in ip_mapping, and DuplicatePvNameError if
+    more than one object is given the same PV name
     """
 
     entries: list[PvMappingEntry] = []
     unmapped_devices: set[int] = set()
+    pv_name_rows: list[tuple[Hashable, int]] = []
 
     config_file = getBMSConfig(getIniFile(config_dir))
 
@@ -309,6 +373,7 @@ def parse_ede(
         )
 
         checkPvNameLength(pv_name)
+        pv_name_rows.append((pv_name, ede_object.row))
 
         entries.append(
             PvMappingEntry(
@@ -326,7 +391,9 @@ def parse_ede(
             "entry in the Device to IP mapping file"
         )
 
-    checkUniquePvNames(list(pv_names_dict(entries).keys()))
+    duplicates = _duplicates_message("PV name", _rows_by_key(pv_name_rows), file_path)
+    if duplicates:
+        raise DuplicatePvNameError(duplicates)
 
     return entries
 

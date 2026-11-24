@@ -10,6 +10,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.ede_parser import DuplicatePvNameError
 from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.pv_mapping import (
     MAPPING_COLUMNS,
@@ -18,7 +19,12 @@ from fastcs_bacnet.core.pv_mapping import (
     pv_names_dict,
     write_pv_mapping,
 )
-from tests.test_ede_parser import BMS_CONFIG_DIR, EDE_FILE
+from tests.test_ede_parser import (
+    BMS_CONFIG_DIR,
+    EDE_FILE,
+    EXAMPLE_DEVICE,
+    write_duplicate_pv_ede,
+)
 
 IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
 
@@ -161,3 +167,25 @@ def test_cli_mapping_argument_errors(capsys, extra_args: list[str], error: str):
 
     parse_ede.assert_not_called()
     assert error in capsys.readouterr().err
+
+
+def test_cli_export_only_refuses_duplicate_pv_names(tmp_path: Path):
+    ede = write_duplicate_pv_ede(tmp_path)
+    ip_mapping = tmp_path / "ip_map.csv"
+    ip_mapping.write_text(f"device,ip\n{EXAMPLE_DEVICE},10.0.0.1\n")
+    path = tmp_path / "out" / "mapping.csv"
+
+    with pytest.raises(DuplicatePvNameError):
+        main(
+            [
+                ede,
+                BMS_CONFIG_DIR,
+                str(ip_mapping),
+                "--pv-mapping-out",
+                str(path),
+                "--export-only",
+            ]
+        )
+
+    # No mapping file with clashing PV names is written for IFM
+    assert not path.exists()
