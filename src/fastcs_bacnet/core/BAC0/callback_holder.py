@@ -106,14 +106,25 @@ class CovCallbackHolder:
             except BaseException:
                 logger.exception("Error raised in CoV sync callback: ")
 
+        # Each callback catches its own exception, so one failing does not make
+        # the TaskGroup cancel the others
         async with asyncio.TaskGroup() as group:
             for async_callback in self._async_callbacks:
-                try:
-                    group.create_task(
-                        async_callback(property_identifier, property_value)
+                group.create_task(
+                    self._run_async_callback(
+                        async_callback, property_identifier, property_value
                     )
-                except BaseException:
-                    logger.exception("Error raised in CoV async callback: ")
+                )
+
+    @staticmethod
+    async def _run_async_callback(
+        callback: AsyncCovCallback, property_identifier: str, property_value: Any
+    ):
+        """Awaits a callback, logging any exception it raises"""
+        try:
+            await callback(property_identifier, property_value)
+        except Exception:
+            logger.exception("Error raised in CoV async callback: ")
 
     # seems silly to have 2 inverse functions but they are necessary as they are guards
     def is_sync_callback(self, callback: CovCallback) -> TypeGuard[SyncCovCallback]:
