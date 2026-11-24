@@ -108,10 +108,11 @@ class ObjectSubscription:
             callback=self.cov_callback_holder.run_callbacks,
             BAC0App=self._bacnet_client,  # type: ignore
         )
-        self._subscription_object.task = asyncio.create_task(self._run())
+        run_task = asyncio.create_task(self._run())
+        self._subscription_object.task = run_task
 
         self._decorate_subscription_task = asyncio.create_task(
-            self._decorate_resubscribe()
+            self._decorate_resubscribe(self._subscription_object, run_task)
         )
 
         return True
@@ -175,29 +176,31 @@ class ObjectSubscription:
             self._start_error = e
             self._on_failed_subscription(True)
 
-    async def _decorate_resubscribe(self):
+    async def _decorate_resubscribe(
+        self, subscription_object: COVSubscription, run_task: asyncio.Task
+    ):
         """
         Decorates resubscription method so that failed subscription
         callback is called if an error occurs
-        """
 
-        if self._subscription_object is None:
-            logger.error(
-                f"Cant decorate subscription as subcription "
-                f"object has not been initialised. "
-                f"subscription: "
-                f"{self._subscription_id}"
-            )
-            return
+        subscription_object: the subscription to decorate
+        run_task: the task running subscription_object. If it finishes before the
+            subscription is made, the subscription failed and there is nothing to
+            decorate.
+        """
 
         # scm: subscription context manager
         scm_key = (
-            self._subscription_object.address,
-            self._subscription_object.process_identifier,
+            subscription_object.address,
+            subscription_object.process_identifier,
         )
 
-        # poll app cov dictionary until it assigns scm
+        # BACpypes3 only adds the scm to the app's cov dictionary once the device
+        # has accepted the subscription, so poll until then, or until the
+        # subscription has failed and never will be
         while scm_key not in self._bacnet_client.this_application.app._cov_contexts:  # noqa: SLF001
+            if run_task.done():
+                return
             await asyncio.sleep(0.1)
 
         # To add a callback on resubscription we need to go down to the BacPyPes3 layer
@@ -229,8 +232,6 @@ class ObjectSubscription:
                 subscription_context_manager.refresh_subscription
             )
         )
-
-        self._decorate_subscription_task = None
 
     def _on_failed_subscription(self, first_attempt: bool):
         """
