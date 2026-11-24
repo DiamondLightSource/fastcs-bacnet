@@ -5,6 +5,7 @@ from typing import Any
 
 from BAC0 import lite
 from BAC0.core.functions.CoV import COVSubscription
+from bacpypes3.apdu import AbortPDU, AbortReason
 from bacpypes3.service.cov import PropertyIdentifier, SubscriptionContextManager
 from fastcs.logging import logger
 
@@ -34,6 +35,10 @@ class ObjectSubscription:
     _failed_subscription_callback: Callable[[bool], None] | None
     _decorate_subscription_task: asyncio.Task | None
     _present_value: Any = None
+    # Set when the first update arrives after starting, or the start fails
+    _first_response: asyncio.Event
+    # The exception that made the last start fail, if it did
+    _start_error: BaseException | None = None
 
     def __init__(
         self,
@@ -58,10 +63,12 @@ class ObjectSubscription:
         self._subscription_id = subscription_id
         self._lifetime = lifetime
         self.cov_callback_holder = CovCallbackHolder()
+        self._first_response = asyncio.Event()
 
         # If we recieve a CoV update we know the subscription is active
         def set_active(*_):
             self._subscription_status = SubscriptionStatus.ACTIVE
+            self._first_response.set()
 
         # Keep a local copy of the present value. This is mostly for testing.
         def set_value(property_identifier: str, property_value: Any):
@@ -82,6 +89,8 @@ class ObjectSubscription:
         if self._subscription_status != state:
             return False
         self._subscription_status = SubscriptionStatus.STARTING
+        self._first_response.clear()
+        self._start_error = None
 
         self._make_new_subscription_object()
         return True
@@ -107,6 +116,40 @@ class ObjectSubscription:
 
         return True
 
+    async def wait_for_first_response(self, timeout: float) -> bool:
+        """
+        Waits until the first CoV update arrives after starting, or starting fails
+
+        timeout: longest time to wait (in seconds)
+
+        Returns False if neither happened within the timeout. The subscription is
+        left as it is, so a late update still makes it active.
+        """
+        try:
+            await asyncio.wait_for(self._first_response.wait(), timeout)
+        except TimeoutError:
+            return False
+        return True
+
+    def device_unreachable(self) -> bool:
+        """
+        True if the last start failed because the device did not respond at all,
+        rather than rejecting the request for this object
+        """
+        return (
+            isinstance(self._start_error, AbortPDU)
+            and self._start_error.apduAbortRejectReason == AbortReason.noResponse
+        )
+
+    def mark_inactive(self):
+        """
+        Marks a subscription that has not been started as inactive without trying
+        to start it, so it is started with the other inactive subscriptions when
+        the device is next heard from
+        """
+        if self._subscription_status == SubscriptionStatus.NOT_STARTED:
+            self._subscription_status = SubscriptionStatus.INACTIVE
+
     async def _run(self):
         """
         Starts the subscription
@@ -123,12 +166,13 @@ class ObjectSubscription:
             await self._subscription_object.run()
         except asyncio.CancelledError:
             logger.info(f"Subscription cancelled for {self._subscription_id}")
-        except BaseException:
+        except BaseException as e:
             logger.exception(
                 f"Exception in starting subscription for object "
                 f"{self._subscription_id.object_id.object_type},"
                 f"{self._subscription_id.object_id.object_instance}:"
             )
+            self._start_error = e
             self._on_failed_subscription(True)
 
     async def _decorate_resubscribe(self):
@@ -199,6 +243,8 @@ class ObjectSubscription:
             f"{self._subscription_id}"
         )
         self._subscription_status = SubscriptionStatus.INACTIVE
+        if first_attempt:
+            self._first_response.set()
         if self._failed_subscription_callback is not None:
             self._failed_subscription_callback(first_attempt)
 

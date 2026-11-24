@@ -1,5 +1,4 @@
 import asyncio
-from asyncio import Lock
 
 from BAC0 import lite
 from bacpypes3.pdu import Address
@@ -18,64 +17,6 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
 )
 
 
-class SubscriptionLock:
-    """
-    Lock object specifically for Bacnet subscriptions
-
-    Acquired with an ObjectIdentifier
-    Must be released with the same ObjectIdentifier
-    """
-
-    _lock: Lock
-    _acquired_by: ObjectIdentifier
-    _socket_address: IPv4SocketAddress
-
-    def __init__(self, socket_address: IPv4SocketAddress):
-        self._lock = Lock()
-        self._socket_address = socket_address
-
-    async def acquire_with(self, acquired_by: ObjectIdentifier):
-        """
-        Acquires the lock with a specific ObjectIdentifier
-
-        Object can only be unlocked by passing this same ObjectIdentifier as an argument
-        """
-        valid = await self._lock.acquire()
-
-        if valid:
-            self._acquired_by = acquired_by
-            logger.debug(f"Lock {self._socket_address} acquired by {acquired_by}")
-        else:
-            logger.debug(
-                f"Lock {self._socket_address} failed to be acquired by {acquired_by}"
-            )
-
-        return valid
-
-    def release_with(self, released_by: ObjectIdentifier) -> bool:
-        """
-        Attempts to release the lock with an ObjectIdentifier
-
-        released_by: ObjectIdentifier to release the lock with.
-            Will only unlock if the ObjectIdentifier matches the one
-            the lock was acquired with
-
-        return: True if unlocked successfully, False otherwise
-        """
-
-        if released_by != self._acquired_by:
-            logger.debug(
-                f"Lock {self._socket_address} failed to be released by {released_by}"
-            )
-            return False
-        logger.debug(f"Lock {self._socket_address} released by {released_by}")
-        self._lock.release()
-        return True
-
-    def locked(self) -> bool:
-        return self._lock.locked()
-
-
 class DeviceSubscription:
     """
     Stores all subscriptions to a specific device
@@ -85,21 +26,33 @@ class DeviceSubscription:
     """
 
     _object_subscriptions: dict[ObjectIdentifier, ObjectSubscription]
-    _subscription_lock: SubscriptionLock
+    # Held while subscriptions are being started, so only one pass over this
+    # device's subscriptions runs at a time
+    _start_lock: asyncio.Lock
     _task_pool: set[asyncio.Task]
 
-    def __init__(self, bacnet_client: lite, socket_address: IPv4SocketAddress):
+    def __init__(
+        self,
+        bacnet_client: lite,
+        socket_address: IPv4SocketAddress,
+        initial_update_timeout: float = 30.0,
+    ):
         """
         Initialises variables and starts Iam listening process
 
         bacnet_client: BAC0 device object for listening to Bacnet network
         socket_address: Address of the device this object represents
+        initial_update_timeout: Longest time (in seconds) to wait for the first
+            update from a subscription before starting the next one. It should
+            be longer than BAC0 takes to give up on a request (APDU timeout
+            times retries), so that an unreachable device is noticed.
         """
 
         self._bacnet_client = bacnet_client
         self._socket_address = socket_address
+        self._initial_update_timeout = initial_update_timeout
         self._object_subscriptions = {}
-        self._subscription_lock = SubscriptionLock(socket_address)
+        self._start_lock = asyncio.Lock()
         self._task_pool = set()
 
         asyncio.create_task(self._listen_for_iam())
@@ -123,30 +76,16 @@ class DeviceSubscription:
             )
             return
 
-        def release(*_):
-            if self._subscription_lock.locked():
-                # Only releases if the object_id matches the one that locked it
-                # This prevents other subscription notifications confirming a CoV
-                self._subscription_lock.release_with(object_id)
-
         subscription_id = SubscriptionID(self._socket_address, object_id)
-
-        def on_subscription_fail(_):
-            if object_subscription is not None:
-                release()
 
         object_subscription = ObjectSubscription(
             self._bacnet_client,
             subscription_id,
             lifetime=lifetime,
-            failed_subscription_callback=on_subscription_fail,
         )
 
         if callback is not None:
             object_subscription.cov_callback_holder.add(callback)
-        # If the CoV request comes back with a valid response release the lock
-        # this will happen every time a CoV update is received but it wont matter
-        object_subscription.cov_callback_holder.add(release)
 
         async def start_inactive_subscriptions_wrapper(*_):
             await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
@@ -214,17 +153,44 @@ class DeviceSubscription:
 
     async def _start_subscriptions_from_state(self, state: SubscriptionStatus):
         """
-        Loops through all subscriptions and starts the ones in a specific state
+        Starts the subscriptions that are in a specific state, one at a time
+
+        Each subscription is given until its first update arrives, it fails, or
+        the initial update timeout passes before the next is started, so the
+        device only handles one subscription request at a time.
+
+        If the device does not respond at all, the remaining subscriptions are
+        marked inactive rather than each waiting for the request to time out. They
+        are started when an IAm is next received from the device.
         """
 
-        for (
-            object_identifier,
-            object_subscription,
-        ) in self._object_subscriptions.items():
-            if object_subscription.get_status() == state:
-                # Lock will be released when the initial subscription CoV is recieved
-                await self._subscription_lock.acquire_with(object_identifier)
+        async with self._start_lock:
+            to_start = [
+                subscription
+                for subscription in self._object_subscriptions.values()
+                if subscription.get_status() == state
+            ]
 
-                # Alternatively, if the restart doesnt work release the lock
+            for index, object_subscription in enumerate(to_start):
+                # Skip it if its state changed while waiting for the lock
                 if not object_subscription.start_subscription_with_state(state):
-                    self._subscription_lock.release_with(object_identifier)
+                    continue
+
+                responded = await object_subscription.wait_for_first_response(
+                    self._initial_update_timeout
+                )
+                if not responded:
+                    logger.warning(
+                        f"No update from {object_subscription.get_subscription_id()} "
+                        f"within {self._initial_update_timeout}s of subscribing, "
+                        "starting the next subscription"
+                    )
+                elif object_subscription.device_unreachable():
+                    skipped = to_start[index + 1 :]
+                    for subscription in skipped:
+                        subscription.mark_inactive()
+                    logger.warning(
+                        f"Device {self._socket_address} did not respond, leaving "
+                        f"{len(skipped)} more subscription(s) until it sends an IAm"
+                    )
+                    return
