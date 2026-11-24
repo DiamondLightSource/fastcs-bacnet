@@ -10,6 +10,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.pv_mapping import (
     MAPPING_COLUMNS,
     MAPPING_SHEET_NAME,
@@ -129,8 +130,19 @@ def test_cli_writes_mapping_then_starts_ioc(tmp_path: Path):
         run_main("--pv-mapping-out", str(path))
 
     assert read_mapping(path).values.tolist() == EXAMPLE_ROWS
-    (pv_names,), _ = ioc.call_args
+    (pv_names,), kwargs = ioc.call_args
     assert sorted(pv_names.values()) == [row[-1] for row in EXAMPLE_ROWS]
+    assert kwargs == {"screens_dir": DEFAULT_SCREENS_DIR}
+
+
+def test_cli_screens_dir(tmp_path: Path):
+    with (
+        patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
+        patch("fastcs_bacnet.__main__.asyncio.run"),
+    ):
+        run_main("--screens-dir", str(tmp_path))
+
+    assert ioc.call_args.kwargs == {"screens_dir": tmp_path}
 
 
 @pytest.mark.parametrize(

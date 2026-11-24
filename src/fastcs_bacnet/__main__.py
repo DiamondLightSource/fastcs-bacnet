@@ -3,11 +3,12 @@
 import asyncio
 from argparse import ArgumentParser
 from collections.abc import Sequence
+from pathlib import Path
 
 from fastcs.logging import configure_logging, logger
 
 from fastcs_bacnet.core.ede_parser import parse_ede, parse_ip_mapping_file
-from fastcs_bacnet.core.fastcs_bacnet import fastcs_bacnet
+from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR, fastcs_bacnet
 from fastcs_bacnet.core.pv_mapping import (
     check_mapping_file_path,
     pv_names_dict,
@@ -60,6 +61,15 @@ def main(args: Sequence[str] | None = None) -> None:
     )
 
     parser.add_argument(
+        "--screens-dir",
+        type=Path,
+        default=DEFAULT_SCREENS_DIR,
+        metavar="DIR",
+        help="Write the generated Phoebus screens to this directory "
+        + "(default: %(default)s)",
+    )
+
+    parser.add_argument(
         "-v",
         "--version",
         action="version",
@@ -92,7 +102,9 @@ def main(args: Sequence[str] | None = None) -> None:
         if args_namespace.export_only:
             return
 
-    asyncio.run(fastcs_bacnet(pv_names_dict(entries)))
+    asyncio.run(
+        fastcs_bacnet(pv_names_dict(entries), screens_dir=args_namespace.screens_dir)
+    )
 
 
 if __name__ == "__main__":

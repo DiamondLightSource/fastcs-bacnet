@@ -1,6 +1,9 @@
+from pathlib import Path
+
 from BAC0 import start
 from fastcs.controllers import Controller
 from fastcs.launch import FastCS
+from fastcs.transports.epics import EpicsGUIOptions
 from fastcs.transports.epics.ca import EpicsCATransport
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
@@ -8,8 +11,13 @@ from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID, sort_dict
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
 from fastcs_bacnet.core.FastCS.statistics_controller import StatisticsController
 
+DEFAULT_SCREENS_DIR = Path("./screens")
 
-async def fastcs_bacnet(pv_names_dict: dict[SubscriptionID, str]):
+
+async def fastcs_bacnet(
+    pv_names_dict: dict[SubscriptionID, str],
+    screens_dir: Path = DEFAULT_SCREENS_DIR,
+):
     """
     Runs the fastcs-bacnet application on the passed in subscriptions
 
@@ -17,14 +25,15 @@ async def fastcs_bacnet(pv_names_dict: dict[SubscriptionID, str]):
 
     pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
         to the name of the name its repsective EPICS PV should be given
+    screens_dir: The directory the generated Phoebus screens are written to
     """
 
     subscriptions = list(pv_names_dict.keys())
 
     async with start() as bac0:
         bacnet_client = BacnetClient(bac0, initial_subscriptions=subscriptions)
-
-        epics_ca = EpicsCATransport()
+        gui_options = EpicsGUIOptions(output_dir=screens_dir, title="BMS GUIs")
+        epics_ca = EpicsCATransport(gui=gui_options)
 
         controllers: list[Controller] = []
 
