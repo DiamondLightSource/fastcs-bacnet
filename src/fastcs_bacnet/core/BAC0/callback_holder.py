@@ -103,7 +103,7 @@ class CovCallbackHolder:
         for sync_callback in self._sync_callbacks:
             try:
                 sync_callback(property_identifier, property_value)
-            except BaseException:
+            except Exception:
                 logger.exception("Error raised in CoV sync callback: ")
 
         # Each callback catches its own exception, so one failing does not make

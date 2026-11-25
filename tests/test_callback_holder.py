@@ -75,3 +75,19 @@ async def test_cancelling_run_callbacks_cancels_the_callbacks():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert cancelled.is_set()
+
+
+class FatalError(BaseException):
+    """Not an Exception, like KeyboardInterrupt and SystemExit"""
+
+
+async def test_errors_that_are_not_exceptions_are_not_caught():
+    holder = CovCallbackHolder()
+
+    def fatal(*_):
+        raise FatalError()
+
+    holder.add(fatal)
+
+    with pytest.raises(FatalError):
+        await holder.run_callbacks("present-value", 1.0)

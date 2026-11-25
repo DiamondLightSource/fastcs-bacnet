@@ -5,7 +5,7 @@
 # ObjectSubscription.
 import asyncio
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -262,6 +262,13 @@ def retry_intervals(monkeypatch):
     )
 
 
+async def wait_until(condition: Callable[[], bool], timeout: float):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"Timed out after {timeout}s"
+        await asyncio.sleep(0.05)
+
+
 async def update_from(client: BacnetClient, subscription_id: SubscriptionID):
     """A CoV update arriving for a subscription"""
     await client.get_subscription(subscription_id).cov_callback_holder.run_callbacks(
@@ -459,3 +466,38 @@ def test_summarise_not_responding_cuts_a_description_too_long_to_fit():
     assert len(summary) == MAX_NOT_RESPONDING_LENGTH
     assert summary.startswith("analog-input:1 failed (xxx")
     assert summary.endswith("...")
+
+
+async def test_retries_continue_after_an_error(
+    scripted_starts, retry_intervals, loguru_caplog
+):
+    responsive = subscription_id(DEVICE_A, 0)
+    renewal_fails = subscription_id(DEVICE_A, 1)
+    client = make_client(
+        scripted_starts, {responsive: RESPONDS, renewal_fails: RESPONDS}
+    )
+    await client.start_subscriptions()
+
+    # The next retry pass fails unexpectedly
+    (device,) = client.get_devices()
+    start_from_state = device._start_subscriptions_from_state
+    failed_passes = []
+
+    async def fails_once(*args, **kwargs):
+        if not failed_passes:
+            failed_passes.append(True)
+            raise RuntimeError("unexpected")
+        await start_from_state(*args, **kwargs)
+
+    device._start_subscriptions_from_state = fails_once  # type: ignore[method-assign]
+    client.get_subscription(renewal_fails)._on_failed_subscription(False)
+    await update_from(client, responsive)
+    await wait_until(lambda: bool(failed_passes), 3 * RETRY_INTERVAL)
+
+    # The device is heard from again, so it is still retried
+    await update_from(client, responsive)
+    await wait_until(
+        lambda: statuses(client)[renewal_fails] == SubscriptionStatus.ACTIVE,
+        3 * RETRY_INTERVAL,
+    )
+    assert "RuntimeError: unexpected" in loguru_caplog.text

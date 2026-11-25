@@ -206,9 +206,16 @@ class DeviceSubscription:
             if retry_refused:
                 next_refused_retry = loop.time() + REFUSED_RETRY_INTERVAL
 
-            await self._start_subscriptions_from_state(
-                SubscriptionStatus.INACTIVE, include_refused=retry_refused
-            )
+            # An error in one pass must not end the task, or the device's
+            # subscriptions would never be retried again
+            try:
+                await self._start_subscriptions_from_state(
+                    SubscriptionStatus.INACTIVE, include_refused=retry_refused
+                )
+            except Exception:
+                logger.exception(
+                    f"Exception retrying subscriptions to {self._socket_address}"
+                )
             await asyncio.sleep(RETRY_INTERVAL)
 
     async def _start_subscriptions_from_state(

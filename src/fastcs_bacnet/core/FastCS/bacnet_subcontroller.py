@@ -16,7 +16,7 @@ from fastcs_bacnet.core.FastCS.bacnet_attributes import (
 )
 
 
-class InvalidObjectTypeError(BaseException):
+class InvalidObjectTypeError(Exception):
     pass
 
 

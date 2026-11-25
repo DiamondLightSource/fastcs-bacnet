@@ -43,6 +43,8 @@ class ObjectSubscription:
     _start_error: BaseException | None = None
     # Why the subscription is inactive, for reporting
     _inactive_reason: str = ""
+    # The exception that ended the subscription after it was made, if one did
+    _error_after_subscribing: BaseException | None = None
 
     def __init__(
         self,
@@ -95,6 +97,7 @@ class ObjectSubscription:
         self._subscription_status = SubscriptionStatus.STARTING
         self._first_response.clear()
         self._start_error = None
+        self._error_after_subscribing = None
 
         self._make_new_subscription_object()
         return True
@@ -192,14 +195,17 @@ class ObjectSubscription:
         except asyncio.CancelledError:
             logger.info(f"Subscription closed for {self._subscription_id}")
             raise
-        except BaseException as e:
-            # BACnet errors from BACpypes3 are BaseExceptions, not Exceptions
+        # BACnet errors from BACpypes3 are BaseExceptions, not Exceptions. Others
+        # that are not Exceptions, e.g. KeyboardInterrupt, are left to propagate.
+        except (ErrorRejectAbortNack, Exception) as e:
             logger.exception(
                 f"Exception in {'' if subscribed else 'starting '}subscription for "
                 f"object {self._subscription_id.object_id.object_type},"
                 f"{self._subscription_id.object_id.object_instance}:"
             )
-            if not subscribed:
+            if subscribed:
+                self._error_after_subscribing = e
+            else:
                 self._start_error = e
             self._on_failed_subscription(not subscribed)
 
@@ -219,9 +225,7 @@ class ObjectSubscription:
         async def report_failed_refresh_subscription():
             try:
                 await refresh_subscription()
-            except asyncio.CancelledError:
-                raise
-            except BaseException:
+            except (ErrorRejectAbortNack, Exception):
                 logger.exception("Exception in renewing subscription: ")
                 self._stop()
                 self._on_failed_subscription(False)
@@ -251,6 +255,9 @@ class ObjectSubscription:
             self._failed_subscription_callback(first_attempt)
 
     def _describe_failure(self, first_attempt: bool) -> str:
+        error = self._error_after_subscribing
+        if error is not None:
+            return f"failed ({type(error).__name__}: {error})"
         if not first_attempt:
             return "renewal failed"
         if self.device_unreachable():

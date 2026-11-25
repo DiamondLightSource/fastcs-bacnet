@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from bacpypes3.apdu import AbortPDU, AbortReason
 from bacpypes3.primitivedata import PropertyIdentifier
 
@@ -34,28 +35,34 @@ class FakeContext:
     """Stands in for BACpypes3's SubscriptionContextManager"""
 
     def __init__(self) -> None:
-        self.refresh_fails = False
+        # Raised by renewing the subscription, if set
+        self.refresh_error: BaseException | None = None
         self.values: asyncio.Queue = asyncio.Queue()
 
     async def refresh_subscription(self):
-        if self.refresh_fails:
-            raise AbortPDU(reason=AbortReason.noResponse)
+        if self.refresh_error is not None:
+            raise self.refresh_error
 
     async def get_value(self):
-        return await self.values.get()
+        # An exception put in the queue is raised, as a failure to get a value
+        value = await self.values.get()
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
 
 class FakeApp:
     """Stands in for the BACpypes3 application's change_of_value()"""
 
     def __init__(self) -> None:
-        self.device_accepts = True
+        # Raised by making the subscription, if set
+        self.start_error: BaseException | None = None
         self.open: list[FakeContext] = []
 
     @asynccontextmanager
     async def change_of_value(self, *args, **kwargs) -> AsyncGenerator[FakeContext]:
-        if not self.device_accepts:
-            raise AbortPDU(reason=AbortReason.noResponse)
+        if self.start_error is not None:
+            raise self.start_error
         context = FakeContext()
         self.open.append(context)
         try:
@@ -90,7 +97,7 @@ async def settle():
 
 async def test_failed_subscriptions_leave_no_tasks():
     app = FakeApp()
-    app.device_accepts = False
+    app.start_error = AbortPDU(reason=AbortReason.noResponse)
     failed_callback = MagicMock()
     subscription = make_subscription(app, failed_callback)
 
@@ -160,7 +167,7 @@ async def test_failed_renewal_closes_the_subscription():
 
     # BACpypes3 calls refresh_subscription to renew the subscription
     (context,) = app.open
-    context.refresh_fails = True
+    context.refresh_error = AbortPDU(reason=AbortReason.noResponse)
     await context.refresh_subscription()
     await settle()
 
@@ -175,7 +182,7 @@ async def test_failed_renewal_closes_the_subscription():
     assert subscription.get_status() == SubscriptionStatus.INACTIVE
 
     # It can be started again
-    app.device_accepts = True
+    app.start_error = None
     assert subscription.start_subscription_with_state(SubscriptionStatus.INACTIVE)
     await settle()
     assert len(app.open) == 1
@@ -183,3 +190,59 @@ async def test_failed_renewal_closes_the_subscription():
     for task in run_tasks():
         task.cancel()
     await settle()
+
+
+class FatalError(BaseException):
+    """Not an Exception, like KeyboardInterrupt and SystemExit"""
+
+
+async def test_errors_that_are_not_exceptions_are_not_caught_when_starting():
+    app = FakeApp()
+    app.start_error = FatalError()
+    failed_callback = MagicMock()
+    subscription = make_subscription(app, failed_callback)
+
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    # It ends the task, rather than being reported as a failed subscription
+    assert subscription._run_task is not None
+    assert isinstance(subscription._run_task.exception(), FatalError)
+    failed_callback.assert_not_called()
+
+
+async def test_errors_that_are_not_exceptions_are_not_caught_when_renewing():
+    app = FakeApp()
+    failed_callback = MagicMock()
+    subscription = make_subscription(app, failed_callback)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.refresh_error = FatalError()
+    with pytest.raises(FatalError):
+        await context.refresh_subscription()
+
+    failed_callback.assert_not_called()
+
+    for task in run_tasks():
+        task.cancel()
+    await settle()
+
+
+async def test_failure_after_subscribing_is_reported_as_such():
+    app = FakeApp()
+    failed_callback = MagicMock()
+    subscription = make_subscription(app, failed_callback)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+    await settle()
+
+    assert subscription.get_status() == SubscriptionStatus.INACTIVE
+    # Not reported as a renewal failure, as no renewal was involved
+    assert subscription.not_responding_reason() == "failed (ValueError: bad value)"
+    failed_callback.assert_called_once_with(False)
+    assert app.open == []
