@@ -42,7 +42,7 @@ class DeviceSubscription:
     # Set when a CoV update arrives from the device, showing it is reachable
     _heard_from: asyncio.Event
     _retry_task: asyncio.Task
-    _task_pool: set[asyncio.Task]
+    _iam_task: asyncio.Task
     # When (time.time()) this object was made, and when the device was last
     # heard from (a CoV update or an IAm), if it has been
     _created: float
@@ -71,10 +71,10 @@ class DeviceSubscription:
         self._object_subscriptions = {}
         self._start_lock = asyncio.Lock()
         self._heard_from = asyncio.Event()
-        self._task_pool = set()
         self._created = time.time()
 
-        asyncio.create_task(self._listen_for_iam())
+        # References are kept to the tasks, so they are not garbage collected
+        self._iam_task = asyncio.create_task(self._listen_for_iam())
         self._retry_task = asyncio.create_task(self._retry_inactive_subscriptions())
 
     def add_subscription(
@@ -147,8 +147,25 @@ class DeviceSubscription:
         """
         Indefinitely listens for an IAm message from the device this object represents
 
-        When one is recieved, all down subscriptions are restarted
+        When one is received, the inactive subscriptions are restarted. An error is
+        logged, and listening starts again after RETRY_INTERVAL.
         """
+        while True:
+            try:
+                await self._wait_for_iam()
+
+                logger.debug(f"Received Iam from device {self._socket_address}")
+                self._last_contact = time.time()
+
+                await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+            except Exception:
+                logger.exception(
+                    f"Exception listening for IAm from {self._socket_address}"
+                )
+                await asyncio.sleep(RETRY_INTERVAL)
+
+    async def _wait_for_iam(self):
+        """Waits until an IAm is received from the device"""
         app = self._bacnet_client.this_application.app
 
         # This looks stupid but its exactly how they do it in BACpypes3
@@ -170,16 +187,6 @@ class DeviceSubscription:
             # returns a list of IAms that match the IP
             # empty list means nothing was returned
             device_found = await who_is_future.future
-
-        logger.debug(f"Received Iam from device {self._socket_address}")
-        self._last_contact = time.time()
-
-        await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
-
-        # restarts the listening task
-        task = asyncio.create_task(self._listen_for_iam())
-        self._task_pool.add(task)
-        task.add_done_callback(self._task_pool.discard)
 
     async def start_subscriptions(self):
         await self._start_subscriptions_from_state(SubscriptionStatus.NOT_STARTED)

@@ -501,3 +501,69 @@ async def test_retries_continue_after_an_error(
         3 * RETRY_INTERVAL,
     )
     assert "RuntimeError: unexpected" in loguru_caplog.text
+
+
+# Listening for IAms from a device
+
+
+class FakeWhoIsFuture:
+    """Stands in for BACpypes3's WhoIsFuture, following a script of what each one
+    does: raise an error, deliver an IAm, or wait forever (once the script ends)"""
+
+    script: list[str] = []
+
+    def __init__(self, *_):
+        step = self.script.pop(0) if self.script else "wait"
+        if step == "error":
+            raise RuntimeError("listening failed")
+        self.future = asyncio.get_running_loop().create_future()
+        if step == "iam":
+            self.future.set_result([object()])
+
+
+@pytest.fixture
+def listening_starts(monkeypatch) -> Iterator[ScriptedStarts]:
+    """Like scripted_starts, but with the IAm listener running on FakeWhoIsFuture"""
+    starts = ScriptedStarts()
+    monkeypatch.setattr(device_subscription, "WhoIsFuture", FakeWhoIsFuture)
+    monkeypatch.setattr(FakeWhoIsFuture, "script", [])
+    with patch.object(
+        ObjectSubscription,
+        "_make_new_subscription_object",
+        lambda subscription: starts(subscription),
+    ):
+        yield starts
+
+
+async def test_iam_listening_task_is_kept(listening_starts, retry_intervals):
+    client = make_client(listening_starts, {subscription_id(DEVICE_A, 0): RESPONDS})
+    (device,) = client.get_devices()
+
+    # A reference is kept, so the task is not garbage collected while it runs
+    task = getattr(device, "_iam_task", None)
+    assert isinstance(task, asyncio.Task)
+    await client.start_subscriptions()
+    assert not task.done()
+
+
+async def test_iam_listening_continues_after_an_error(
+    listening_starts, monkeypatch, loguru_caplog
+):
+    monkeypatch.setattr(device_subscription, "RETRY_INTERVAL", 0.1, raising=False)
+    # Long, so the retry task does not restart the subscription: only an IAm can
+    monkeypatch.setattr(
+        device_subscription, "REFUSED_RETRY_INTERVAL", 3600, raising=False
+    )
+    # Listening fails once, then the device sends an IAm
+    FakeWhoIsFuture.script = ["error", "iam"]
+    unreachable = subscription_id(DEVICE_A, 0)
+    client = make_client(listening_starts, {unreachable: NO_RESPONSE})
+    await client.start_subscriptions()
+    assert statuses(client)[unreachable] == SubscriptionStatus.INACTIVE
+
+    # The device has come back, and its IAm restarts the subscription
+    listening_starts.behaviours[unreachable] = RESPONDS
+    await wait_until(
+        lambda: statuses(client)[unreachable] == SubscriptionStatus.ACTIVE, 2
+    )
+    assert "RuntimeError: listening failed" in loguru_caplog.text
