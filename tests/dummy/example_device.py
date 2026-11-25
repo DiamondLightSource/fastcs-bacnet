@@ -1,3 +1,8 @@
+"""A dummy BACnet device to run fastcs-bacnet against during development
+
+Run from the repository root with: python -m tests.dummy.example_device
+"""
+
 import asyncio
 
 from tests.dummy.BAC0.device import Device
