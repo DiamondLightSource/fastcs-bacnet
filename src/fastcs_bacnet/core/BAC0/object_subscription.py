@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any
 
 from BAC0 import lite
-from bacpypes3.apdu import AbortPDU, AbortReason
+from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import ObjectIdentifier
 from bacpypes3.service.cov import PropertyIdentifier, SubscriptionContextManager
@@ -41,6 +41,8 @@ class ObjectSubscription:
     _first_response: asyncio.Event
     # The exception that made the last start fail, if it did
     _start_error: BaseException | None = None
+    # Why the subscription is inactive, for reporting
+    _inactive_reason: str = ""
 
     def __init__(
         self,
@@ -142,6 +144,21 @@ class ObjectSubscription:
         """
         if self._subscription_status == SubscriptionStatus.NOT_STARTED:
             self._subscription_status = SubscriptionStatus.INACTIVE
+            self._inactive_reason = "not tried, device did not respond"
+
+    def not_responding_reason(self) -> str | None:
+        """
+        Why updates are not being received from the object, or None if they are
+        """
+        match self._subscription_status:
+            case SubscriptionStatus.ACTIVE:
+                return None
+            case SubscriptionStatus.NOT_STARTED:
+                return "not started"
+            case SubscriptionStatus.STARTING:
+                return "no update yet"
+            case SubscriptionStatus.INACTIVE:
+                return self._inactive_reason
 
     async def _run(self):
         """
@@ -227,10 +244,22 @@ class ObjectSubscription:
             f"{self._subscription_id}"
         )
         self._subscription_status = SubscriptionStatus.INACTIVE
+        self._inactive_reason = self._describe_failure(first_attempt)
         if first_attempt:
             self._first_response.set()
         if self._failed_subscription_callback is not None:
             self._failed_subscription_callback(first_attempt)
+
+    def _describe_failure(self, first_attempt: bool) -> str:
+        if not first_attempt:
+            return "renewal failed"
+        if self.device_unreachable():
+            return "no response"
+        if isinstance(self._start_error, ErrorRejectAbortNack):
+            return f"refused ({self._start_error})"
+        if self._start_error is not None:
+            return f"failed ({type(self._start_error).__name__}: {self._start_error})"
+        return "failed"
 
     def get_subscription_id(self) -> SubscriptionID:
         return self._subscription_id

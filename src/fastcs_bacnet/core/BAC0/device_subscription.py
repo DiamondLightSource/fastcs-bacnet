@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import time
 
 from BAC0 import lite
 from bacpypes3.pdu import Address
@@ -42,6 +43,10 @@ class DeviceSubscription:
     _heard_from: asyncio.Event
     _retry_task: asyncio.Task
     _task_pool: set[asyncio.Task]
+    # When (time.time()) this object was made, and when the device was last
+    # heard from (a CoV update or an IAm), if it has been
+    _created: float
+    _last_contact: float | None = None
 
     def __init__(
         self,
@@ -67,6 +72,7 @@ class DeviceSubscription:
         self._start_lock = asyncio.Lock()
         self._heard_from = asyncio.Event()
         self._task_pool = set()
+        self._created = time.time()
 
         asyncio.create_task(self._listen_for_iam())
         self._retry_task = asyncio.create_task(self._retry_inactive_subscriptions())
@@ -104,6 +110,7 @@ class DeviceSubscription:
         # Only signal the retry task, so handling the update does not wait for
         # any retries
         def heard_from_device(*_):
+            self._last_contact = time.time()
             self._heard_from.set()
 
         object_subscription.cov_callback_holder.add(heard_from_device)
@@ -118,6 +125,17 @@ class DeviceSubscription:
 
     def get_subscription(self, object_id: ObjectIdentifier) -> ObjectSubscription:
         return self._object_subscriptions[object_id]
+
+    def get_device_instance(self) -> int:
+        return self._socket_address.device_instance
+
+    def get_last_contact(self) -> float | None:
+        """When (time.time()) the device was last heard from, or None if never"""
+        return self._last_contact
+
+    def get_created(self) -> float:
+        """When (time.time()) this started tracking the device"""
+        return self._created
 
     def get_subscription_ids(self) -> set[SubscriptionID]:
         return {
@@ -154,6 +172,7 @@ class DeviceSubscription:
             device_found = await who_is_future.future
 
         logger.debug(f"Received Iam from device {self._socket_address}")
+        self._last_contact = time.time()
 
         await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
 

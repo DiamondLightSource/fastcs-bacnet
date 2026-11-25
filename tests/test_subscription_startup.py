@@ -23,6 +23,11 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.FastCS.statistics_controller import (
+    MAX_NOT_RESPONDING_LENGTH,
+    StatisticsController,
+    summarise_not_responding,
+)
 
 # Long enough that a responsive subscription never hits it, short enough to keep
 # the tests quick
@@ -355,3 +360,102 @@ async def test_iam_retries_refused_subscriptions(scripted_starts, retry_interval
     await device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
 
     assert statuses(client)[rejected] == SubscriptionStatus.ACTIVE
+
+
+# Statistics about each device
+
+
+async def test_device_statistics(scripted_starts, retry_intervals):
+    # Device A is reachable: one object responds, one is refused, one accepts the
+    # subscription but sends no update, and one's renewal fails
+    responsive = subscription_id(DEVICE_A, 0)
+    rejected = subscription_id(DEVICE_A, 1)
+    silent = subscription_id(DEVICE_A, 2)
+    renewal_fails = subscription_id(DEVICE_A, 3)
+    # Device B does not respond, so its second object is not tried
+    unreachable = subscription_id(DEVICE_B, 0)
+    not_tried = subscription_id(DEVICE_B, 1)
+    client = make_client(
+        scripted_starts,
+        {
+            responsive: RESPONDS,
+            rejected: REJECTED,
+            silent: SILENT,
+            renewal_fails: RESPONDS,
+            unreachable: NO_RESPONSE,
+            not_tried: RESPONDS,
+        },
+    )
+    await client.start_subscriptions()
+    client.get_subscription(renewal_fails)._on_failed_subscription(False)
+
+    reasons = {
+        id: client.get_subscription(id).not_responding_reason()
+        for id in client.get_subscription_ids()
+    }
+    assert reasons == {
+        responsive: None,
+        rejected: "refused (unrecognized-service)",
+        silent: "no update yet",
+        renewal_fails: "renewal failed",
+        unreachable: "no response",
+        not_tried: "not tried, device did not respond",
+    }
+
+    statistics = StatisticsController(client)
+    await statistics.initialise()
+    await statistics._update_attributes()
+    device_a = statistics._device_statistics[DEVICE_A.device_instance]
+    device_b = statistics._device_statistics[DEVICE_B.device_instance]
+
+    assert device_a.last_contact.get() != "never"
+    assert device_a.seconds_since_contact.get() < 5
+    assert device_a.count_not_responding.get() == 3
+    assert device_a.not_responding.get() == (
+        "analog-input:1 refused (unrecognized-service); "
+        "analog-input:2 no update yet; "
+        "analog-input:3 renewal failed"
+    )
+
+    # Never heard from, so its age is the time since it started being watched
+    assert device_b.last_contact.get() == "never"
+    assert 0 <= device_b.seconds_since_contact.get() < 5
+    assert device_b.count_not_responding.get() == 2
+    assert device_b.not_responding.get() == (
+        "analog-input:0 no response; analog-input:1 not tried, device did not respond"
+    )
+
+
+def test_summarise_not_responding_keeps_short_lists():
+    descriptions = ["analog-input:1 no response", "analog-input:2 renewal failed"]
+
+    assert summarise_not_responding(descriptions) == (
+        "analog-input:1 no response; analog-input:2 renewal failed"
+    )
+
+
+def test_summarise_not_responding_caps_long_lists():
+    descriptions = [f"analog-input:{i} no response" for i in range(50)]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert len(summary) <= MAX_NOT_RESPONDING_LENGTH
+    *shown, more = summary.split("; ")
+    # Only whole descriptions, in order, then a count of the rest
+    assert shown == descriptions[: len(shown)]
+    assert more == f"and {len(descriptions) - len(shown)} more"
+    # As many as fit: one more would not
+    longer = "; ".join(descriptions[: len(shown) + 1])
+    assert len(f"{longer}; and {len(descriptions) - len(shown) - 1} more") > (
+        MAX_NOT_RESPONDING_LENGTH
+    )
+
+
+def test_summarise_not_responding_cuts_a_description_too_long_to_fit():
+    descriptions = ["analog-input:1 failed (" + "x" * 300 + ")", "analog-input:2"]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert len(summary) == MAX_NOT_RESPONDING_LENGTH
+    assert summary.startswith("analog-input:1 failed (xxx")
+    assert summary.endswith("...")

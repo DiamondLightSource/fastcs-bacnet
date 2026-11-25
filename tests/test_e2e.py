@@ -106,3 +106,20 @@ async def test_all_object_creation_subscription(
 
     for pv, expected_value in data:
         await wait_for_pv_value(pv, expected_value)
+
+    # Test the per-device statistics PVs
+    for device in device_data:
+        prefix = f"STATS:Device:{device.device_id}"
+        await wait_for_pv_value(f"{prefix}:CountNotResponding", 0)
+        # Long strings are character arrays, so ask for them as strings
+        not_responding = await aioca.caget(
+            f"{prefix}:NotResponding", datatype=aioca.DBR_CHAR_STR
+        )
+        assert not_responding == ""
+        last_contact = await aioca.caget(
+            f"{prefix}:LastContact", datatype=aioca.DBR_CHAR_STR
+        )
+        assert last_contact not in ("", "never")
+        seconds_since_contact = await aioca.caget(f"{prefix}:SecondsSinceContact")
+        assert isinstance(seconds_since_contact, float)
+        assert seconds_since_contact < 30
