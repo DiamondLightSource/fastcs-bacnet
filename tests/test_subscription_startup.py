@@ -4,12 +4,14 @@
 # tests check the ordering and timeout logic in DeviceSubscription, BacnetClient and
 # ObjectSubscription.
 import asyncio
+import time
 from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
 from bacpypes3.apdu import AbortPDU, AbortReason, RejectPDU, RejectReason
 
+from fastcs_bacnet.core.BAC0 import device_subscription
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.device_subscription import DeviceSubscription
 from fastcs_bacnet.core.BAC0.object_subscription import (
@@ -187,10 +189,11 @@ async def test_rejected_object_does_not_skip_the_device(scripted_starts):
     client = make_client(scripted_starts, {rejected: REJECTED, responsive: RESPONDS})
 
     await asyncio.wait_for(client.start_subscriptions(), TIMEOUT)
+    await asyncio.sleep(TIMEOUT)
 
-    # Every CoV update from a device also retries its inactive subscriptions, so
-    # the update from the responsive object makes the rejected one start again
-    assert scripted_starts.started == [rejected, responsive, rejected]
+    # The update from the responsive object does not retry the rejected one, as
+    # hearing from the device will not change its answer
+    assert scripted_starts.started == [rejected, responsive]
     assert statuses(client) == {
         rejected: SubscriptionStatus.INACTIVE,
         responsive: SubscriptionStatus.ACTIVE,
@@ -227,3 +230,128 @@ async def test_start_passes_do_not_overlap(scripted_starts):
 
     # The second pass waited for the first, then found nothing left to start
     assert scripted_starts.started == [silent]
+
+
+# Retrying inactive subscriptions
+#
+# Hearing from a device (a CoV update from any of its objects) shows it is
+# reachable, so its inactive subscriptions are retried, at most once per
+# RETRY_INTERVAL. Subscriptions the device refused are left until
+# REFUSED_RETRY_INTERVAL has passed, or the device sends an IAm.
+
+RETRY_INTERVAL = 0.5
+REFUSED_RETRY_INTERVAL = 1.0
+
+
+@pytest.fixture
+def retry_intervals(monkeypatch):
+    # raising=False, so these tests run, and fail, against code without them
+    monkeypatch.setattr(
+        device_subscription, "RETRY_INTERVAL", RETRY_INTERVAL, raising=False
+    )
+    monkeypatch.setattr(
+        device_subscription,
+        "REFUSED_RETRY_INTERVAL",
+        REFUSED_RETRY_INTERVAL,
+        raising=False,
+    )
+
+
+async def update_from(client: BacnetClient, subscription_id: SubscriptionID):
+    """A CoV update arriving for a subscription"""
+    await client.get_subscription(subscription_id).cov_callback_holder.run_callbacks(
+        "present-value", 1.0
+    )
+
+
+async def test_updates_do_not_wait_for_retries(scripted_starts, retry_intervals):
+    responsive = subscription_id(DEVICE_A, 0)
+    silent = subscription_id(DEVICE_A, 1)
+    client = make_client(scripted_starts, {responsive: RESPONDS, silent: RESPONDS})
+    await client.start_subscriptions()
+    await asyncio.sleep(RETRY_INTERVAL)
+
+    # Its renewal fails, so it is retried, but the device then sends no update
+    client.get_subscription(silent)._on_failed_subscription(False)
+    scripted_starts.behaviours[silent] = SILENT
+
+    start = time.monotonic()
+    await update_from(client, responsive)
+
+    # Handling the update did not wait for the retry to time out
+    assert time.monotonic() - start < TIMEOUT / 2
+
+
+async def test_unreachable_subscriptions_are_retried_when_device_heard_from(
+    scripted_starts, retry_intervals
+):
+    # Also true of the code before retries were moved out of the callbacks
+    responsive = subscription_id(DEVICE_A, 0)
+    renewal_fails = subscription_id(DEVICE_A, 1)
+    client = make_client(
+        scripted_starts, {responsive: RESPONDS, renewal_fails: RESPONDS}
+    )
+    await client.start_subscriptions()
+    client.get_subscription(renewal_fails)._on_failed_subscription(False)
+
+    await update_from(client, responsive)
+    await asyncio.sleep(RETRY_INTERVAL + 0.2)
+
+    assert scripted_starts.started.count(renewal_fails) == 2
+    assert statuses(client)[renewal_fails] == SubscriptionStatus.ACTIVE
+
+
+async def test_retries_are_rate_limited(scripted_starts, retry_intervals):
+    responsive = subscription_id(DEVICE_A, 0)
+    unreachable = subscription_id(DEVICE_A, 1)
+    client = make_client(
+        scripted_starts, {responsive: RESPONDS, unreachable: NO_RESPONSE}
+    )
+    await client.start_subscriptions()
+    await asyncio.sleep(RETRY_INTERVAL)
+    starts_before = scripted_starts.started.count(unreachable)
+
+    # A busy device sends many updates
+    for _ in range(10):
+        await update_from(client, responsive)
+    await asyncio.sleep(0.1)
+
+    # Retried once at once, then the rest are combined into one retry after
+    # RETRY_INTERVAL
+    assert scripted_starts.started.count(unreachable) - starts_before == 1
+    await asyncio.sleep(RETRY_INTERVAL)
+    assert scripted_starts.started.count(unreachable) - starts_before == 2
+
+
+async def test_refused_subscriptions_are_retried_after_backoff(
+    scripted_starts, retry_intervals
+):
+    rejected = subscription_id(DEVICE_A, 0)
+    responsive = subscription_id(DEVICE_A, 1)
+    client = make_client(scripted_starts, {rejected: REJECTED, responsive: RESPONDS})
+    await client.start_subscriptions()
+
+    # Updates from the device do not retry it
+    for _ in range(3):
+        await update_from(client, responsive)
+    await asyncio.sleep(REFUSED_RETRY_INTERVAL / 2)
+    assert scripted_starts.started.count(rejected) == 1
+
+    # Until REFUSED_RETRY_INTERVAL has passed
+    await asyncio.sleep(REFUSED_RETRY_INTERVAL)
+    assert scripted_starts.started.count(rejected) == 2
+
+
+async def test_iam_retries_refused_subscriptions(scripted_starts, retry_intervals):
+    # Also true of the code before retries were moved out of the callbacks
+    rejected = subscription_id(DEVICE_A, 0)
+    responsive = subscription_id(DEVICE_A, 1)
+    client = make_client(scripted_starts, {rejected: REJECTED, responsive: RESPONDS})
+    await client.start_subscriptions()
+
+    # A restarted device may now have the object
+    scripted_starts.behaviours[rejected] = RESPONDS
+    (device,) = client.get_devices()
+    await device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+
+    assert statuses(client)[rejected] == SubscriptionStatus.ACTIVE

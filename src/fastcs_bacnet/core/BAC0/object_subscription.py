@@ -36,9 +36,6 @@ class ObjectSubscription:
     _failed_subscription_callback: Callable[[bool], None] | None
     # The task holding the subscription open, from the latest start
     _run_task: asyncio.Task | None = None
-    # Tasks running callbacks for CoV updates, kept so they are not garbage
-    # collected before they finish
-    _callback_tasks: set[asyncio.Task]
     _present_value: Any = None
     # Set when the first update arrives after starting, or the start fails
     _first_response: asyncio.Event
@@ -68,7 +65,6 @@ class ObjectSubscription:
         self._subscription_id = subscription_id
         self._lifetime = lifetime
         self.cov_callback_holder = CovCallbackHolder()
-        self._callback_tasks = set()
         self._first_response = asyncio.Event()
 
         # If we recieve a CoV update we know the subscription is active
@@ -131,6 +127,13 @@ class ObjectSubscription:
             and self._start_error.apduAbortRejectReason == AbortReason.noResponse
         )
 
+    def refused(self) -> bool:
+        """
+        True if the last start failed because the device refused it, rather than
+        not responding. Hearing from the device again will not change that.
+        """
+        return self._start_error is not None and not self.device_unreachable()
+
     def mark_inactive(self):
         """
         Marks a subscription that has not been started as inactive without trying
@@ -165,15 +168,10 @@ class ObjectSubscription:
 
                 while True:
                     identifier, value = await subscription_context.get_value()
-                    # Run the callbacks in a task, so the next update is not held up
-                    # by them
-                    # The callbacks are typed as taking a str identifier, but have
-                    # always been given a PropertyIdentifier
-                    task = asyncio.create_task(
-                        self.cov_callback_holder.run_callbacks(identifier, value)  # type: ignore[arg-type]
-                    )
-                    self._callback_tasks.add(task)
-                    task.add_done_callback(self._callback_tasks.discard)
+                    # Handled one at a time, so updates are handled in order. The
+                    # callbacks are typed as taking a str identifier, but have
+                    # always been given a PropertyIdentifier.
+                    await self.cov_callback_holder.run_callbacks(identifier, value)  # type: ignore[arg-type]
         except asyncio.CancelledError:
             logger.info(f"Subscription closed for {self._subscription_id}")
             raise

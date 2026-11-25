@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 
 from BAC0 import lite
 from bacpypes3.pdu import Address
@@ -16,6 +17,14 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     SubscriptionID,
 )
 
+# Shortest time (in seconds) between retries of a device's inactive subscriptions
+# when it is heard from, so a busy device does not cause a retry on every update
+RETRY_INTERVAL = 60.0
+# Time (in seconds) between retries of subscriptions the device refused, as
+# hearing from the device will not change its answer. An IAm from the device
+# retries them at once, as it may have restarted with different objects.
+REFUSED_RETRY_INTERVAL = 3600.0
+
 
 class DeviceSubscription:
     """
@@ -29,6 +38,9 @@ class DeviceSubscription:
     # Held while subscriptions are being started, so only one pass over this
     # device's subscriptions runs at a time
     _start_lock: asyncio.Lock
+    # Set when a CoV update arrives from the device, showing it is reachable
+    _heard_from: asyncio.Event
+    _retry_task: asyncio.Task
     _task_pool: set[asyncio.Task]
 
     def __init__(
@@ -38,7 +50,7 @@ class DeviceSubscription:
         initial_update_timeout: float = 30.0,
     ):
         """
-        Initialises variables and starts Iam listening process
+        Initialises variables and starts the IAm listening and retry processes
 
         bacnet_client: BAC0 device object for listening to Bacnet network
         socket_address: Address of the device this object represents
@@ -53,9 +65,11 @@ class DeviceSubscription:
         self._initial_update_timeout = initial_update_timeout
         self._object_subscriptions = {}
         self._start_lock = asyncio.Lock()
+        self._heard_from = asyncio.Event()
         self._task_pool = set()
 
         asyncio.create_task(self._listen_for_iam())
+        self._retry_task = asyncio.create_task(self._retry_inactive_subscriptions())
 
     def add_subscription(
         self,
@@ -87,12 +101,12 @@ class DeviceSubscription:
         if callback is not None:
             object_subscription.cov_callback_holder.add(callback)
 
-        async def start_inactive_subscriptions_wrapper(*_):
-            await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+        # Only signal the retry task, so handling the update does not wait for
+        # any retries
+        def heard_from_device(*_):
+            self._heard_from.set()
 
-        object_subscription.cov_callback_holder.add(
-            start_inactive_subscriptions_wrapper
-        )
+        object_subscription.cov_callback_holder.add(heard_from_device)
 
         self._object_subscriptions[object_id] = object_subscription
 
@@ -151,9 +165,40 @@ class DeviceSubscription:
     async def start_subscriptions(self):
         await self._start_subscriptions_from_state(SubscriptionStatus.NOT_STARTED)
 
-    async def _start_subscriptions_from_state(self, state: SubscriptionStatus):
+    async def _retry_inactive_subscriptions(self):
+        """
+        Indefinitely retries inactive subscriptions when the device is heard from,
+        at most once per RETRY_INTERVAL. Subscriptions the device refused are only
+        retried once per REFUSED_RETRY_INTERVAL.
+        """
+        loop = asyncio.get_running_loop()
+        next_refused_retry = loop.time() + REFUSED_RETRY_INTERVAL
+
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    self._heard_from.wait(),
+                    max(0.0, next_refused_retry - loop.time()),
+                )
+            # Updates from now on are a reason for the next retry, not this one
+            self._heard_from.clear()
+
+            retry_refused = loop.time() >= next_refused_retry
+            if retry_refused:
+                next_refused_retry = loop.time() + REFUSED_RETRY_INTERVAL
+
+            await self._start_subscriptions_from_state(
+                SubscriptionStatus.INACTIVE, include_refused=retry_refused
+            )
+            await asyncio.sleep(RETRY_INTERVAL)
+
+    async def _start_subscriptions_from_state(
+        self, state: SubscriptionStatus, include_refused: bool = True
+    ):
         """
         Starts the subscriptions that are in a specific state, one at a time
+
+        include_refused: False to leave out subscriptions the device refused
 
         Each subscription is given until its first update arrives, it fails, or
         the initial update timeout passes before the next is started, so the
@@ -169,6 +214,7 @@ class DeviceSubscription:
                 subscription
                 for subscription in self._object_subscriptions.values()
                 if subscription.get_status() == state
+                and (include_refused or not subscription.refused())
             ]
 
             for index, object_subscription in enumerate(to_start):

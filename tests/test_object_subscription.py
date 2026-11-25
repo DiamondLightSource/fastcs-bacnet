@@ -122,6 +122,33 @@ async def test_updates_run_the_callbacks():
     assert subscription.get_status() == SubscriptionStatus.ACTIVE
 
 
+async def test_updates_are_handled_in_order():
+    app = FakeApp()
+    subscription = make_subscription(app)
+    handled = []
+
+    async def slow_for_first_value(identifier, value):
+        # Handling the first update takes longer than the second
+        await asyncio.sleep(0.1 if value == 1 else 0)
+        handled.append(value)
+
+    subscription.cov_callback_holder.add(slow_for_first_value)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.values.put_nowait((PropertyIdentifier.presentValue, 1))
+    context.values.put_nowait((PropertyIdentifier.presentValue, 2))
+    await asyncio.sleep(0.3)
+
+    # The older value is not handled after the newer one
+    assert handled == [1, 2]
+
+    for task in run_tasks():
+        task.cancel()
+    await settle()
+
+
 async def test_failed_renewal_closes_the_subscription():
     app = FakeApp()
     failed_callback = MagicMock()
