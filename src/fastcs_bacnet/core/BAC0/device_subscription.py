@@ -117,9 +117,6 @@ class DeviceSubscription:
 
         self._object_subscriptions[object_id] = object_subscription
 
-    def remove_subscription(self, object_id: ObjectIdentifier):
-        self._object_subscriptions.pop(object_id)
-
     def get_subscriptions(self) -> list[ObjectSubscription]:
         return list(self._object_subscriptions.values())
 

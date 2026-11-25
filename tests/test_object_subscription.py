@@ -72,12 +72,24 @@ class FakeApp:
 
 
 def make_subscription(app: FakeApp, failed_callback=None) -> ObjectSubscription:
+    """An ObjectSubscription on app, calling failed_callback (with whether it was
+    the first attempt) when it fails"""
     bacnet_client = SimpleNamespace(this_application=SimpleNamespace(app=app))
-    return ObjectSubscription(
+    subscription = ObjectSubscription(
         bacnet_client,  # type: ignore[arg-type]
         SUBSCRIPTION_ID,
-        failed_subscription_callback=failed_callback,
     )
+
+    if failed_callback is not None:
+        on_failed_subscription = subscription._on_failed_subscription
+
+        def report_failure(first_attempt: bool):
+            on_failed_subscription(first_attempt)
+            failed_callback(first_attempt)
+
+        subscription._on_failed_subscription = report_failure  # type: ignore[method-assign]
+
+    return subscription
 
 
 def run_tasks() -> list[asyncio.Task]:

@@ -64,35 +64,6 @@ class SubscriptionID:
     object_id: ObjectIdentifier
 
 
-def sort_subscriptions(
-    subscription_ids: set[SubscriptionID],
-) -> dict[IPv4SocketAddress, list[SubscriptionID]]:
-    """
-    Sorts a list of subscription ids into lists of subscriptions grouped
-    by their socket address
-
-    A dictionary is returned that maps IPv4SocketAddress s to all SubscriptionID s
-    that use that socket address
-
-    subscription_ids: A list of SubscriptionID objects to sort
-    """
-
-    # default dict is a subclass of dict
-    # if you try to index a key thats not in the dictionary
-    # it runs the factory function on that key (list here, creating an empty list)
-    # it then indexes the key as usual
-    location_subscription_list_pairs: dict[IPv4SocketAddress, list[SubscriptionID]] = (
-        defaultdict(list)
-    )
-
-    for subscription_id in subscription_ids:
-        socket_address = subscription_id.socket_address
-
-        location_subscription_list_pairs[socket_address].append(subscription_id)
-
-    return location_subscription_list_pairs
-
-
 @dataclass
 class PVNode:
     """A node of a tree structure, describing any immediate children (each of which is a

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from BAC0 import start
+from bacpypes3.primitivedata import PropertyIdentifier
 from pytest import LogCaptureFixture, approx
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
@@ -89,6 +90,15 @@ async def test_responding_to_device_starting(
         bacnet_client = BacnetClient(
             bac0, initial_subscriptions=[subscription], subscription_lifetime=5
         )
+        present_values = []
+
+        def record_present_value(identifier, value):
+            if identifier == PropertyIdentifier.presentValue:
+                present_values.append(value)
+
+        bacnet_client.get_subscription(subscription).cov_callback_holder.add(
+            record_present_value
+        )
         await bacnet_client.start_subscriptions()
         await asyncio.sleep(5)  # Ensure initial attempt to subscribe fails
 
@@ -98,12 +108,10 @@ async def test_responding_to_device_starting(
         # Give time for the subscription to retry after IAm received
         await asyncio.sleep(2)
 
-        subs = bacnet_client._devices[server_address]
-
     # Confirm IAm was received
     server_ipaddr = IPv4SocketAddress(BACNET_SERVER_IP, port, device_id)
     assert f"Received Iam from device {server_ipaddr}" in loguru_caplog.text
     # And that we have the right value
-    assert subs._object_subscriptions[obj_id]._present_value == approx(object_value)
+    assert present_values[-1] == approx(object_value)
 
     await device.disconnect()

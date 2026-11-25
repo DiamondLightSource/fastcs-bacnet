@@ -1,13 +1,11 @@
 import asyncio
-from collections.abc import Callable
 from enum import Enum
-from typing import Any
 
 from BAC0 import lite
 from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import ObjectIdentifier
-from bacpypes3.service.cov import PropertyIdentifier, SubscriptionContextManager
+from bacpypes3.service.cov import SubscriptionContextManager
 from fastcs.logging import logger
 
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallbackHolder
@@ -33,10 +31,8 @@ class ObjectSubscription:
 
     _subscription_status: SubscriptionStatus = SubscriptionStatus.NOT_STARTED
     cov_callback_holder: CovCallbackHolder
-    _failed_subscription_callback: Callable[[bool], None] | None
     # The task holding the subscription open, from the latest start
     _run_task: asyncio.Task | None = None
-    _present_value: Any = None
     # Set when the first update arrives after starting, or the start fails
     _first_response: asyncio.Event
     # The exception that made the last start fail, if it did
@@ -51,7 +47,6 @@ class ObjectSubscription:
         bacnet_client: lite,
         subscription_id: SubscriptionID,
         lifetime: int = 3600,
-        failed_subscription_callback: Callable[[bool], None] | None = None,
     ):
         """
         Initialises variables and starts a subscription to a bacnet object
@@ -59,11 +54,6 @@ class ObjectSubscription:
         bacnet_client: BAC0 bacnet device that can interact with bacnet objects
         subscription_id: dataclass used to identify an object on a bacnet device
         lifetime: length of subscription (in seconds)
-        failed_subscription_callback: procedure that runs when a cov request is sent out
-            and fails
-            The boolean parameter argument is True when it is the initial subscription
-            request and False when renewing the subscription (automatically done by
-            BACpypes3)
         """
         self._bacnet_client = bacnet_client
         self._subscription_id = subscription_id
@@ -76,15 +66,7 @@ class ObjectSubscription:
             self._subscription_status = SubscriptionStatus.ACTIVE
             self._first_response.set()
 
-        # Keep a local copy of the present value. This is mostly for testing.
-        def set_value(property_identifier: str, property_value: Any):
-            if property_identifier == PropertyIdentifier.presentValue:
-                self._present_value = property_value
-
         self.cov_callback_holder.add(set_active)
-        self.cov_callback_holder.add(set_value)
-
-        self._failed_subscription_callback = failed_subscription_callback
 
     def start_subscription_with_state(self, state: SubscriptionStatus) -> bool:
         """
@@ -251,8 +233,6 @@ class ObjectSubscription:
         self._inactive_reason = self._describe_failure(first_attempt)
         if first_attempt:
             self._first_response.set()
-        if self._failed_subscription_callback is not None:
-            self._failed_subscription_callback(first_attempt)
 
     def _describe_failure(self, first_attempt: bool) -> str:
         error = self._error_after_subscribing

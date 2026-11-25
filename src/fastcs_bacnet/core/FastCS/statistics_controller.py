@@ -1,10 +1,9 @@
 import asyncio
 import time
 from collections import Counter
-from dataclasses import dataclass
 
 import numpy
-from fastcs.attributes import AttributeIO, AttributeIORef, AttrR
+from fastcs.attributes import AttrR
 from fastcs.controllers import Controller, ControllerVector
 from fastcs.datatypes import Float, Int, String, Waveform
 from fastcs.logging import logger
@@ -47,17 +46,6 @@ def summarise_not_responding(
     if shown == 0:
         return text[: max_length - 3] + "..."
     return "; ".join(descriptions[:shown]) + f"; and {len(descriptions) - shown} more"
-
-
-@dataclass
-class RunningTasksIORef(AttributeIORef):
-    update_period: float | None = 1
-
-
-class RunningTasksIO(AttributeIO[int, RunningTasksIORef]):
-    async def update(self, attr: AttrR[int, RunningTasksIORef]):
-        running_tasks = len(asyncio.all_tasks())
-        await attr.update(running_tasks)
 
 
 class DeviceStatisticsController(Controller):
@@ -139,8 +127,7 @@ class StatisticsController(Controller):
 
         self._bacnet_client = bacnet_client
 
-        # TODO: Understand this and how to add the other ones
-        super().__init__(ios=[RunningTasksIO()])
+        super().__init__()
 
         # A dict, not the ControllerVector itself, as assigning a controller to an
         # attribute registers it as a sub-controller under the attribute's name
