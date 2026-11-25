@@ -1,17 +1,16 @@
 # Tests for ObjectSubscription, without a BACnet network.
 #
-# BAC0's COVSubscription is replaced by a fake that either fails or makes the
-# subscription, adding its context to the app as BACpypes3 does.
+# BACpypes3's change_of_value() is replaced by a fake that either fails or opens a
+# fake subscription, recording which subscriptions are open.
 import asyncio
-import itertools
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-import pytest
 from bacpypes3.apdu import AbortPDU, AbortReason
+from bacpypes3.primitivedata import PropertyIdentifier
 
-from fastcs_bacnet.core.BAC0 import object_subscription
 from fastcs_bacnet.core.BAC0.object_subscription import (
     ObjectSubscription,
     SubscriptionStatus,
@@ -26,8 +25,9 @@ SUBSCRIPTION_ID = SubscriptionID(
     IPv4SocketAddress("10.0.0.1", 47808, 1), ObjectIdentifier("analog-input", 0)
 )
 
-# Longer than _decorate_resubscribe's polling interval
-SETTLE_TIME = 0.5
+# Taken from the method itself, so renaming it breaks this module rather than
+# leaving run_tasks() matching nothing
+RUN_CODE = ObjectSubscription._run.__code__
 
 
 class FakeContext:
@@ -35,50 +35,37 @@ class FakeContext:
 
     def __init__(self) -> None:
         self.refresh_fails = False
+        self.values: asyncio.Queue = asyncio.Queue()
 
     async def refresh_subscription(self):
         if self.refresh_fails:
             raise AbortPDU(reason=AbortReason.noResponse)
 
+    async def get_value(self):
+        return await self.values.get()
 
-class FakeCovSubscription:
-    """Stands in for BAC0's COVSubscription
 
-    If the device accepts, its context is added to the app until it is cancelled.
-    Otherwise run() raises before adding it, as BACpypes3 does."""
+class FakeApp:
+    """Stands in for the BACpypes3 application's change_of_value()"""
 
-    process_identifiers = itertools.count()
-    device_accepts = True
+    def __init__(self) -> None:
+        self.device_accepts = True
+        self.open: list[FakeContext] = []
 
-    def __init__(self, address, BAC0App, **_):  # noqa: N803 - BAC0's name
-        self.address = address
-        self.process_identifier = next(self.process_identifiers)
-        self.contexts = BAC0App.this_application.app._cov_contexts
-        self.task: asyncio.Task | None = None
-
-    async def run(self):
+    @asynccontextmanager
+    async def change_of_value(self, *args, **kwargs) -> AsyncGenerator[FakeContext]:
         if not self.device_accepts:
             raise AbortPDU(reason=AbortReason.noResponse)
-
-        key = (self.address, self.process_identifier)
-        self.contexts[key] = FakeContext()
+        context = FakeContext()
+        self.open.append(context)
         try:
-            await asyncio.Event().wait()
+            yield context
         finally:
-            del self.contexts[key]
+            self.open.remove(context)
 
 
-@pytest.fixture
-def fake_cov_subscription() -> Iterator[type[FakeCovSubscription]]:
-    with patch.object(object_subscription, "COVSubscription", FakeCovSubscription):
-        FakeCovSubscription.device_accepts = True
-        yield FakeCovSubscription
-
-
-def make_subscription(failed_callback=None) -> ObjectSubscription:
-    bacnet_client = SimpleNamespace(
-        this_application=SimpleNamespace(app=SimpleNamespace(_cov_contexts={}))
-    )
+def make_subscription(app: FakeApp, failed_callback=None) -> ObjectSubscription:
+    bacnet_client = SimpleNamespace(this_application=SimpleNamespace(app=app))
     return ObjectSubscription(
         bacnet_client,  # type: ignore[arg-type]
         SUBSCRIPTION_ID,
@@ -86,55 +73,86 @@ def make_subscription(failed_callback=None) -> ObjectSubscription:
     )
 
 
-# Taken from the method itself, so renaming it breaks this module rather than
-# leaving decorate_tasks() matching nothing
-DECORATE_RESUBSCRIBE_CODE = ObjectSubscription._decorate_resubscribe.__code__
-
-
-def decorate_tasks() -> list[asyncio.Task]:
-    """Tasks still waiting to decorate a subscription"""
+def run_tasks() -> list[asyncio.Task]:
+    """Tasks holding a subscription open, or trying to"""
     return [
         task
         for task in asyncio.all_tasks()
-        if getattr(task.get_coro(), "cr_code", None) is DECORATE_RESUBSCRIBE_CODE
+        if getattr(task.get_coro(), "cr_code", None) is RUN_CODE
     ]
 
 
-async def test_failed_subscriptions_leave_no_polling_tasks(fake_cov_subscription):
-    fake_cov_subscription.device_accepts = False
-    subscription = make_subscription()
+async def settle():
+    """Let tasks that are ready run to their next wait"""
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+async def test_failed_subscriptions_leave_no_tasks():
+    app = FakeApp()
+    app.device_accepts = False
+    failed_callback = MagicMock()
+    subscription = make_subscription(app, failed_callback)
 
     # The first attempt, then retries e.g. after IAms
     for state in [SubscriptionStatus.NOT_STARTED] + [SubscriptionStatus.INACTIVE] * 4:
         assert subscription.start_subscription_with_state(state)
-        # Shows decorate_tasks() finds them, so the check below means something
-        assert decorate_tasks()
-        await asyncio.sleep(SETTLE_TIME / 5)
-
-    await asyncio.sleep(SETTLE_TIME)
+        # Shows run_tasks() finds them, so the check below means something
+        assert run_tasks()
+        await settle()
 
     assert subscription.get_status() == SubscriptionStatus.INACTIVE
-    assert decorate_tasks() == []
+    assert failed_callback.call_args_list == [((True,),)] * 5
+    assert run_tasks() == []
 
 
-async def test_resubscription_failure_is_reported(fake_cov_subscription):
-    failed_callback = MagicMock()
-    subscription = make_subscription(failed_callback)
+async def test_updates_run_the_callbacks():
+    app = FakeApp()
+    subscription = make_subscription(app)
+    received = []
+    subscription.cov_callback_holder.add(lambda *update: received.append(update))
     assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
-    assert len(decorate_tasks()) == 1
-    await asyncio.sleep(SETTLE_TIME)
+    await settle()
 
-    # The subscription was made, so its refresh has been decorated
-    assert decorate_tasks() == []
-    (context,) = subscription._bacnet_client.this_application.app._cov_contexts.values()
+    (context,) = app.open
+    context.values.put_nowait((PropertyIdentifier.presentValue, 1.5))
+    await settle()
+
+    assert received == [(PropertyIdentifier.presentValue, 1.5)]
+    assert subscription.get_status() == SubscriptionStatus.ACTIVE
+
+
+async def test_failed_renewal_closes_the_subscription():
+    app = FakeApp()
+    failed_callback = MagicMock()
+    subscription = make_subscription(app, failed_callback)
+    received = []
+    subscription.cov_callback_holder.add(lambda *update: received.append(update))
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    # BACpypes3 calls refresh_subscription to renew the subscription
+    (context,) = app.open
     context.refresh_fails = True
     await context.refresh_subscription()
+    await settle()
 
     assert subscription.get_status() == SubscriptionStatus.INACTIVE
     failed_callback.assert_called_once_with(False)
+    # Closed, so a late update can neither be delivered nor make it active again
+    assert app.open == []
+    assert run_tasks() == []
+    context.values.put_nowait((PropertyIdentifier.presentValue, 2.5))
+    await settle()
+    assert received == []
+    assert subscription.get_status() == SubscriptionStatus.INACTIVE
 
-    assert subscription._subscription_object is not None
-    run_task = subscription._subscription_object.task
-    assert run_task is not None
-    run_task.cancel()
-    await asyncio.gather(run_task, return_exceptions=True)
+    # It can be started again
+    app.device_accepts = True
+    assert subscription.start_subscription_with_state(SubscriptionStatus.INACTIVE)
+    await settle()
+    assert len(app.open) == 1
+
+    for task in run_tasks():
+        task.cancel()
+    await settle()

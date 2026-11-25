@@ -4,8 +4,9 @@ from enum import Enum
 from typing import Any
 
 from BAC0 import lite
-from BAC0.core.functions.CoV import COVSubscription
 from bacpypes3.apdu import AbortPDU, AbortReason
+from bacpypes3.pdu import Address
+from bacpypes3.primitivedata import ObjectIdentifier
 from bacpypes3.service.cov import PropertyIdentifier, SubscriptionContextManager
 from fastcs.logging import logger
 
@@ -20,20 +21,24 @@ class SubscriptionStatus(Enum):
     INACTIVE = 3
 
 
-class SusbcriptionObjectNotIntialisedError(Exception):
-    pass
-
-
 class ObjectSubscription:
     """
     Represents a single change of value subscription to a bacnet object
+
+    Each start runs a task holding a BACpypes3 subscription open, which BACpypes3
+    renews before it expires. If the subscription cannot be made, or a renewal
+    fails, the task ends and the subscription is closed, so it can be started
+    again without leaving the old one behind.
     """
 
-    _subscription_object: COVSubscription | None = None
     _subscription_status: SubscriptionStatus = SubscriptionStatus.NOT_STARTED
     cov_callback_holder: CovCallbackHolder
     _failed_subscription_callback: Callable[[bool], None] | None
-    _decorate_subscription_task: asyncio.Task | None
+    # The task holding the subscription open, from the latest start
+    _run_task: asyncio.Task | None = None
+    # Tasks running callbacks for CoV updates, kept so they are not garbage
+    # collected before they finish
+    _callback_tasks: set[asyncio.Task]
     _present_value: Any = None
     # Set when the first update arrives after starting, or the start fails
     _first_response: asyncio.Event
@@ -56,13 +61,14 @@ class ObjectSubscription:
         failed_subscription_callback: procedure that runs when a cov request is sent out
             and fails
             The boolean parameter argument is True when it is the initial subscription
-            request and False when refreshing the subscription (automatically done by
-            BAC0)
+            request and False when renewing the subscription (automatically done by
+            BACpypes3)
         """
         self._bacnet_client = bacnet_client
         self._subscription_id = subscription_id
         self._lifetime = lifetime
         self.cov_callback_holder = CovCallbackHolder()
+        self._callback_tasks = set()
         self._first_response = asyncio.Event()
 
         # If we recieve a CoV update we know the subscription is active
@@ -96,26 +102,9 @@ class ObjectSubscription:
         return True
 
     def _make_new_subscription_object(self):
-        # This is EXACTLY how address is assigned in lite.cov()
-        # using a string in place of the complicated Address metaclass
-        # using a BAC0.lite in place of BAC0Application
-        # https://github.com/ChristianTremblay/BAC0/blob/main/BAC0/scripts/Lite.py#L516
-        self._subscription_object = COVSubscription(
-            address=str(self._subscription_id.socket_address),  # type: ignore
-            objectID=self._subscription_id.object_id.to_tuple(),
-            lifetime=self._lifetime,
-            confirmed=False,
-            callback=self.cov_callback_holder.run_callbacks,
-            BAC0App=self._bacnet_client,  # type: ignore
-        )
-        run_task = asyncio.create_task(self._run())
-        self._subscription_object.task = run_task
-
-        self._decorate_subscription_task = asyncio.create_task(
-            self._decorate_resubscribe(self._subscription_object, run_task)
-        )
-
-        return True
+        # Close any subscription from an earlier start before making a new one
+        self._stop()
+        self._run_task = asyncio.create_task(self._run())
 
     async def wait_for_first_response(self, timeout: float) -> bool:
         """
@@ -153,85 +142,81 @@ class ObjectSubscription:
 
     async def _run(self):
         """
-        Starts the subscription
+        Makes the subscription and holds it open, running the callbacks for each
+        CoV update, until the task is cancelled or the subscription fails
 
-        Calls failed subscription callback if an error occurs
+        Calls the failed subscription callback if it fails. Leaving the
+        change_of_value context closes the subscription in BACpypes3, so updates
+        for it are no longer received.
         """
-
-        if self._subscription_object is None:
-            raise SusbcriptionObjectNotIntialisedError(
-                f"Subscription {self._subscription_id} started before "
-                f"its COVSubscription has been created"
-            )
+        app = self._bacnet_client.this_application.app
+        subscribed = False
         try:
-            await self._subscription_object.run()
+            # BACpypes3 chooses a process identifier not in use for the device
+            async with app.change_of_value(
+                Address(str(self._subscription_id.socket_address)),
+                # BACpypes3 makes its types with a metaclass pyright does not follow
+                ObjectIdentifier(self._subscription_id.object_id.to_tuple()),  # type: ignore[arg-type]
+                issue_confirmed_notifications=False,
+                lifetime=self._lifetime,
+            ) as subscription_context:
+                subscribed = True
+                self._wrap_refresh_subscription(subscription_context)
+
+                while True:
+                    identifier, value = await subscription_context.get_value()
+                    # Run the callbacks in a task, so the next update is not held up
+                    # by them
+                    # The callbacks are typed as taking a str identifier, but have
+                    # always been given a PropertyIdentifier
+                    task = asyncio.create_task(
+                        self.cov_callback_holder.run_callbacks(identifier, value)  # type: ignore[arg-type]
+                    )
+                    self._callback_tasks.add(task)
+                    task.add_done_callback(self._callback_tasks.discard)
         except asyncio.CancelledError:
-            logger.info(f"Subscription cancelled for {self._subscription_id}")
+            logger.info(f"Subscription closed for {self._subscription_id}")
+            raise
         except BaseException as e:
+            # BACnet errors from BACpypes3 are BaseExceptions, not Exceptions
             logger.exception(
-                f"Exception in starting subscription for object "
-                f"{self._subscription_id.object_id.object_type},"
+                f"Exception in {'' if subscribed else 'starting '}subscription for "
+                f"object {self._subscription_id.object_id.object_type},"
                 f"{self._subscription_id.object_id.object_instance}:"
             )
-            self._start_error = e
-            self._on_failed_subscription(True)
+            if not subscribed:
+                self._start_error = e
+            self._on_failed_subscription(not subscribed)
 
-    async def _decorate_resubscribe(
-        self, subscription_object: COVSubscription, run_task: asyncio.Task
+    def _wrap_refresh_subscription(
+        self, subscription_context: SubscriptionContextManager
     ):
         """
-        Decorates resubscription method so that failed subscription
-        callback is called if an error occurs
+        Wraps the subscription's renewal so a failure is reported, and closes the
+        subscription
 
-        subscription_object: the subscription to decorate
-        run_task: the task running subscription_object. If it finishes before the
-            subscription is made, the subscription failed and there is nothing to
-            decorate.
+        BACpypes3 renews the subscription in a task of its own, which does not
+        schedule another renewal after a failure. So the subscription would expire
+        on the device, while staying open here to receive any late updates.
         """
+        refresh_subscription = subscription_context.refresh_subscription
 
-        # scm: subscription context manager
-        scm_key = (
-            subscription_object.address,
-            subscription_object.process_identifier,
-        )
+        async def report_failed_refresh_subscription():
+            try:
+                await refresh_subscription()
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                logger.exception("Exception in renewing subscription: ")
+                self._stop()
+                self._on_failed_subscription(False)
 
-        # BACpypes3 only adds the scm to the app's cov dictionary once the device
-        # has accepted the subscription, so poll until then, or until the
-        # subscription has failed and never will be
-        while scm_key not in self._bacnet_client.this_application.app._cov_contexts:  # noqa: SLF001
-            if run_task.done():
-                return
-            await asyncio.sleep(0.1)
+        subscription_context.refresh_subscription = report_failed_refresh_subscription
 
-        # To add a callback on resubscription we need to go down to the BacPyPes3 layer
-        # Specifically, we need to get the SubscriptionContextManager as this is what
-        # handles the resubscription
-        # Accessing the _cov_contexts private dictionary is the only way to get it
-        subscription_context_manager: SubscriptionContextManager = (
-            self._bacnet_client.this_application.app._cov_contexts[scm_key]  # noqa: SLF001
-        )
-
-        # manual decoration funciton
-        def decorate_refresh_subscription(refresh_subscription):
-
-            # then tries to refresh subscription
-            # and calls _on_failed_subscription if it doesnt work
-            async def decorated_refresh_subscription(*args):
-
-                try:
-                    await refresh_subscription(*args)
-                except BaseException:
-                    logger.exception("Exception in refreshing subscription: ")
-                    self._on_failed_subscription(False)
-
-            return decorated_refresh_subscription
-
-        # replace refresh_subscription with its decorated version
-        subscription_context_manager.refresh_subscription = (
-            decorate_refresh_subscription(
-                subscription_context_manager.refresh_subscription
-            )
-        )
+    def _stop(self):
+        """Closes the subscription, if it is open"""
+        if self._run_task is not None and not self._run_task.done():
+            self._run_task.cancel()
 
     def _on_failed_subscription(self, first_attempt: bool):
         """
