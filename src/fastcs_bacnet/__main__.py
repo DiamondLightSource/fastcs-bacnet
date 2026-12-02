@@ -16,7 +16,9 @@ from fastcs_bacnet.core.fastcs_bacnet import (
 )
 from fastcs_bacnet.core.pv_mapping import (
     check_mapping_file_path,
+    object_key,
     pv_names_dict,
+    read_pv_mapping,
     write_pv_mapping,
 )
 
@@ -46,6 +48,16 @@ def main(args: Sequence[str] | None = None) -> None:
 
     parser.add_argument(
         "ip_mapping", type=str, help="Filepath to the Device to IP mapping file"
+    )
+
+    parser.add_argument(
+        "--pv-mapping-in",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="Keep the PV names already given to objects in this mapping file "
+        + "(.csv or .xlsx, as written by --pv-mapping-out or supplied by IFM). "
+        + "Only objects not in it are given new names from the BMS config file",
     )
 
     parser.add_argument(
@@ -101,24 +113,35 @@ def main(args: Sequence[str] | None = None) -> None:
 
     args_namespace = parser.parse_args(args)
 
+    mapping_in = args_namespace.pv_mapping_in
     mapping_out = args_namespace.pv_mapping_out
     archiver_out = args_namespace.archiver_out
     if args_namespace.export_only and mapping_out is None and archiver_out is None:
         parser.error("--export-only requires --pv-mapping-out or --archiver-out")
-    if mapping_out is not None:
-        # Fail before the slow EDE parsing if the file could not be written
-        try:
-            check_mapping_file_path(mapping_out)
-        except ValueError as e:
-            parser.error(str(e))
+    # Fail before the slow EDE parsing if a file could not be read or written
+    for path in (mapping_in, mapping_out):
+        if path is not None:
+            try:
+                check_mapping_file_path(path)
+            except ValueError as e:
+                parser.error(str(e))
 
     ip_mapping = parse_ip_mapping_file(args_namespace.ip_mapping)
+
+    existing_pv_names = {} if mapping_in is None else read_pv_mapping(mapping_in)
 
     entries = parse_ede(
         args_namespace.ede_file_path,
         args_namespace.config_dir,
         ip_mapping,
+        existing_pv_names,
     )
+    if mapping_in is not None:
+        kept = sum(object_key(entry) in existing_pv_names for entry in entries)
+        logger.info(
+            f"Kept the existing PV names of {kept} objects from {mapping_in}, "
+            f"gave new names to {len(entries) - kept}"
+        )
 
     if mapping_out is not None:
         write_pv_mapping(entries, mapping_out)

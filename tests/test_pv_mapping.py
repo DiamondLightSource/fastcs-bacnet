@@ -125,6 +125,26 @@ def test_cli_export_only(tmp_path: Path, suffix: str):
     assert read_mapping(path).values.tolist() == EXAMPLE_ROWS
 
 
+def test_cli_keeps_existing_pv_names(tmp_path: Path):
+    existing = tmp_path / "existing.csv"
+    existing.write_text(
+        "Device,Device description,Type,Instance,Object BACnet name,"
+        "Object description,EPICS name\n"
+        f"{EXAMPLE_DEVICE},,1,4,,,SV-BM-EHAHU-10:GF:GIZ:EXISTING\n"
+    )
+    path = tmp_path / "mapping.csv"
+
+    run_main(
+        "--pv-mapping-in", str(existing), "--pv-mapping-out", str(path), "--export-only"
+    )
+
+    assert read_mapping(path)["EPICS name"].tolist() == [
+        "SV-BM-EHAHU-10:GF:GIZ:AI6",
+        "SV-BM-EHAHU-10:GF:GIZ:EXISTING",
+        "SV-BM-EHAHU-10:GF:GIZ:BO3",
+    ]
+
+
 def test_cli_export_only_archiver_group(tmp_path: Path):
     path = tmp_path / "BMS.grp"
 
@@ -198,6 +218,7 @@ def test_cli_ioc_name():
             "--export-only requires --pv-mapping-out or --archiver-out",
         ),
         (["--pv-mapping-out", "mapping.txt"], "must have one of the suffixes"),
+        (["--pv-mapping-in", "mapping.txt"], "must have one of the suffixes"),
     ],
 )
 def test_cli_mapping_argument_errors(capsys, extra_args: list[str], error: str):

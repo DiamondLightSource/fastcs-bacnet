@@ -3,7 +3,7 @@ import ipaddress
 import math
 import re
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,7 +24,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     find_pv_name_clashes,
     pv_name_clashes_message,
 )
-from fastcs_bacnet.core.pv_mapping import PvMappingEntry
+from fastcs_bacnet.core.pv_mapping import ObjectKey, PvMappingEntry
 
 # The default port all BACnet devices use by convention
 # 47808 is BAC0 in hex
@@ -331,9 +331,11 @@ def parse_ede(
     file_path: str,
     config_dir: str,
     ip_mapping: dict[int, IPv4SocketAddress],
+    existing_pv_names: Mapping[ObjectKey, str] | None = None,
 ) -> list[PvMappingEntry]:
     """
-    Creates a PvMappingEntry for each object in an EDE file, naming its PV
+    Creates a PvMappingEntry for each object in an EDE file, keeping the PV name
+    of each object in existing_pv_names, and naming the PVs of other objects
     according to the config file
 
     file_path: Path to the EDE file as a string, see read_ede for its format
@@ -341,6 +343,9 @@ def parse_ede(
         The file will be named bms.ini
     ip_mapping: Dictionary mapping a Device ID to its IPv4 address. Every device
         in the EDE file must be present.
+    existing_pv_names: PV names already given to objects, by device, object type
+        and object instance (see read_pv_mapping). Objects whose names are kept
+        need not be in the config file.
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
     device in the EDE file is not in ip_mapping, DuplicatePvNameError if
@@ -353,6 +358,8 @@ def parse_ede(
     pv_name_rows: list[tuple[Hashable, int]] = []
 
     config_file = getBMSConfig(getIniFile(config_dir))
+    if existing_pv_names is None:
+        existing_pv_names = {}
 
     for ede_object in read_ede(file_path):
         device_id = ede_object.device_instance
@@ -368,15 +375,18 @@ def parse_ede(
             ),
         )
 
-        # dls_bms looks devices up in bms.ini by their instance as a string
-        pv_name = createPvName(
-            str(ede_object.object_instance),
-            ede_object.object_name,
-            config_file,
-            str(device_id),
-        )
-
-        checkPvNameLength(pv_name)
+        key = (device_id, ede_object.object_type, ede_object.object_instance)
+        if key in existing_pv_names:
+            pv_name = existing_pv_names[key]
+        else:
+            # dls_bms looks devices up in bms.ini by their instance as a string
+            pv_name = createPvName(
+                str(ede_object.object_instance),
+                ede_object.object_name,
+                config_file,
+                str(device_id),
+            )
+            checkPvNameLength(pv_name)
         pv_name_rows.append((pv_name, ede_object.row))
 
         entries.append(

@@ -86,6 +86,36 @@ def test_parse_ede_uses_ip_mapping():
     assert all(entry.subscription_id.socket_address == address for entry in entries)
 
 
+def test_parse_ede_keeps_existing_pv_names():
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+    existing = {(EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:GF:GIZ:EXISTING"}
+
+    entries = parse_ede(
+        str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing
+    )
+
+    # The object given a name already keeps it, the others are given new ones
+    assert sorted(entry.pv_name for entry in entries) == [
+        "SV-BM-EHAHU-10:GF:GIZ:AI6",
+        "SV-BM-EHAHU-10:GF:GIZ:BO3",
+        "SV-BM-EHAHU-10:GF:GIZ:EXISTING",
+    ]
+
+
+def test_parse_ede_existing_pv_names_need_no_config(tmp_path: Path):
+    """An object with an existing name is not named again, so its device need
+    not be in bms.ini"""
+    device = 999999
+    path = write_ede_xlsx(tmp_path, [HEADINGS, ["AI1", device, "X'Y'AI1", 0, 1]])
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, device)
+
+    (entry,) = parse_ede(
+        path, BMS_CONFIG_DIR, {device: address}, {(device, 0, 1): "SV-BM-X-01:AI1"}
+    )
+
+    assert entry.pv_name == "SV-BM-X-01:AI1"
+
+
 def test_parse_ede_unmapped_device():
     with pytest.raises(IpMappingError, match=rf"\[{EXAMPLE_DEVICE}\]"):
         parse_ede(
