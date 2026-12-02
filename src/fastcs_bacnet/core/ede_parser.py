@@ -19,7 +19,10 @@ from dls_bms.bms import (
 from fastcs_bacnet.core.BAC0.subscription_id import (
     IPv4SocketAddress,
     ObjectIdentifier,
+    PvNameClashError,
     SubscriptionID,
+    find_pv_name_clashes,
+    pv_name_clashes_message,
 )
 from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 
@@ -340,8 +343,9 @@ def parse_ede(
         in the EDE file must be present.
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
-    device in the EDE file is not in ip_mapping, and DuplicatePvNameError if
-    more than one object is given the same PV name
+    device in the EDE file is not in ip_mapping, DuplicatePvNameError if
+    more than one object is given the same PV name, and PvNameClashError if a
+    PV name is the start of another
     """
 
     entries: list[PvMappingEntry] = []
@@ -394,6 +398,17 @@ def parse_ede(
     duplicates = _duplicates_message("PV name", _rows_by_key(pv_name_rows), file_path)
     if duplicates:
         raise DuplicatePvNameError(duplicates)
+
+    clashes = find_pv_name_clashes(entry.pv_name for entry in entries)
+    if clashes:
+        pv_name_row = dict(pv_name_rows)
+        raise PvNameClashError(
+            pv_name_clashes_message(
+                clashes,
+                where=f" in EDE file {file_path}",
+                describe=lambda pv_name: f"{pv_name} (row {pv_name_row[pv_name]})",
+            )
+        )
 
     return entries
 

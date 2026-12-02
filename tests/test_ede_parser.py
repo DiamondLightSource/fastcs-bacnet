@@ -5,7 +5,10 @@ from typing import Any
 import openpyxl
 import pytest
 
-from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
+from fastcs_bacnet.core.BAC0.subscription_id import (
+    IPv4SocketAddress,
+    PvNameClashError,
+)
 from fastcs_bacnet.core.ede_parser import (
     BACNET_PORT,
     DuplicatePvNameError,
@@ -259,3 +262,28 @@ def test_parse_ede_duplicate_pv_names(tmp_path: Path):
             BMS_CONFIG_DIR,
             {EXAMPLE_DEVICE: address},
         )
+
+
+def test_parse_ede_pv_name_starting_another(tmp_path: Path):
+    """A PV name that is the start of another cannot be served by FastCS, so is
+    reported before a mapping file is written"""
+    path = write_ede_xlsx(
+        tmp_path,
+        [
+            HEADINGS,
+            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
+            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz", 0, 6],
+        ],
+    )
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+
+    with pytest.raises(
+        PvNameClashError,
+        match=r"^1 PV name\(s\) .* in EDE file .*: "
+        + re.escape(
+            "SV-BM-EHAHU-10:GF:GIZ (row 3) is also the start of "
+            "SV-BM-EHAHU-10:GF:GIZ:AO4 (row 2)"
+        )
+        + "$",
+    ):
+        parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address})

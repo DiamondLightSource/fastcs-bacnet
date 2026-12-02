@@ -1,4 +1,5 @@
 # Tests for the FastCS side of the application
+import re
 from collections import defaultdict
 from collections.abc import Callable
 from unittest.mock import MagicMock
@@ -10,6 +11,7 @@ from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.subscription_id import (
     IPv4SocketAddress,
     ObjectIdentifier,
+    PvNameClashError,
     PVNode,
     SubscriptionID,
     sort_dict,
@@ -71,7 +73,7 @@ def test_sort_dict_creates_expected_structure(subs_id_factory):
         sub_1: "ABC:DEF:JKL",
         sub_2: "ABC:DEF:123",
         sub_3: "ABC:DEF:GHI",
-        sub_4: "ABC:DEF:GHI:LLL",
+        sub_4: "ABC:DEF:XYZ:LLL",
         sub_5: "ABC:456",
         sub_6: "ABC:789",
         sub_7: "ZZZ:AAA",
@@ -84,7 +86,7 @@ def test_sort_dict_creates_expected_structure(subs_id_factory):
     expected_dict["ABC"].children["DEF"].suffix["JKL"] = sub_1
     expected_dict["ABC"].children["DEF"].suffix["123"] = sub_2
     expected_dict["ABC"].children["DEF"].suffix["GHI"] = sub_3
-    expected_dict["ABC"].children["DEF"].children["GHI"].suffix["LLL"] = sub_4
+    expected_dict["ABC"].children["DEF"].children["XYZ"].suffix["LLL"] = sub_4
     expected_dict["ABC"].suffix["456"] = sub_5
     expected_dict["ABC"].suffix["789"] = sub_6
     expected_dict["ZZZ"].suffix["AAA"] = sub_7
@@ -101,6 +103,45 @@ def test_sort_dict_rejects_duplicate_pvs(subs_id_factory: Callable[[], Subscript
 
     with pytest.raises(ValueError):
         sort_dict(test_data)
+
+
+@pytest.mark.parametrize(
+    "pv_names",
+    [
+        ["A:B", "A:B:C"],
+        ["A:B:C", "A:B"],
+        ["A:B", "A:B:C:D"],
+        ["A", "A:B"],
+    ],
+)
+def test_sort_dict_rejects_pv_names_that_start_other_pv_names(
+    subs_id_factory: Callable[[], SubscriptionID], pv_names: list[str]
+):
+    """FastCS cannot serve both: the end of the shorter name would be both an
+    attribute and a sub-controller"""
+    shorter, longer = sorted(pv_names, key=len)
+    test_data = {subs_id_factory(): pv_name for pv_name in pv_names}
+
+    with pytest.raises(
+        PvNameClashError,
+        match=f"^1 PV name.*: {re.escape(f'{shorter} is also the start of {longer}')}$",
+    ):
+        sort_dict(test_data)
+
+
+def test_sort_dict_lists_each_pv_name_that_starts_others(
+    subs_id_factory: Callable[[], SubscriptionID],
+):
+    pv_names = ["A:B", "A:B:C", "A:B:D", "X:Y", "X:Y:Z", "OK:1"]
+    test_data = {subs_id_factory(): pv_name for pv_name in pv_names}
+
+    with pytest.raises(PvNameClashError) as error:
+        sort_dict(test_data)
+
+    assert str(error.value).endswith(
+        ": A:B is also the start of A:B:C and 1 other PV name(s); "
+        "X:Y is also the start of X:Y:Z"
+    )
 
 
 @pytest.mark.parametrize(
