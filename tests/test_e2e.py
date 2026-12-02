@@ -15,6 +15,9 @@ from fastcs_bacnet.core.fastcs_bacnet import fastcs_bacnet
 
 from .conftest import DeviceData
 
+# The IOC's name by default, which prefixes the statistics PVs
+IOC_NAME = "SV-BM-SERV-02"
+
 
 @pytest.fixture
 async def fastcs_application(
@@ -92,16 +95,16 @@ async def test_all_object_creation_subscription(
 
     # Test the StatisticsController PVs
     data = [
-        ("STATS:CountActiveDevices", 3),
-        ("STATS:CountInactiveDevices", 0),
-        ("STATS:InactiveSubscriptions", 0),
-        ("STATS:TotalDevices", 3),
-        ("STATS:TotalSubscriptions", 54),
-        ("STATS:ActiveDevices", [5555, 5678, 8765]),
-        ("STATS:InactiveDevices", []),
-        ("STATS:ActiveSubscriptions", 54),
+        (f"{IOC_NAME}:STATS:CountActiveDevices", 3),
+        (f"{IOC_NAME}:STATS:CountInactiveDevices", 0),
+        (f"{IOC_NAME}:STATS:InactiveSubscriptions", 0),
+        (f"{IOC_NAME}:STATS:TotalDevices", 3),
+        (f"{IOC_NAME}:STATS:TotalSubscriptions", 54),
+        (f"{IOC_NAME}:STATS:ActiveDevices", [5555, 5678, 8765]),
+        (f"{IOC_NAME}:STATS:InactiveDevices", []),
+        (f"{IOC_NAME}:STATS:ActiveSubscriptions", 54),
         # Don't check RunningTasks as it is a rather unstable number
-        # ("STATS:RunningTasks", 223),
+        # (f"{IOC_NAME}:STATS:RunningTasks", 223),
     ]
 
     for pv, expected_value in data:
@@ -109,7 +112,7 @@ async def test_all_object_creation_subscription(
 
     # Test the per-device statistics PVs
     for device in device_data:
-        prefix = f"STATS:Device:{device.device_id}"
+        prefix = f"{IOC_NAME}:STATS:Device:{device.device_id}"
         await wait_for_pv_value(f"{prefix}:CountNotResponding", 0)
         # Long strings are character arrays, so ask for them as strings
         not_responding = await aioca.caget(
@@ -123,3 +126,15 @@ async def test_all_object_creation_subscription(
         seconds_since_contact = await aioca.caget(f"{prefix}:SecondsSinceContact")
         assert isinstance(seconds_since_contact, float)
         assert seconds_since_contact < 30
+
+
+async def test_pv_names_under_the_ioc_name_are_rejected():
+    """The statistics PVs are under the IOC's name, so BMS PVs cannot be"""
+    subscription_id = SubscriptionID(
+        IPv4SocketAddress("127.0.0.1", 47808, 1), ObjectIdentifier("analog-input", 1)
+    )
+
+    # Rejected before anything is started, so this does not wait for long
+    with pytest.raises(ValueError, match=f"under the IOC name {IOC_NAME}"):
+        async with asyncio.timeout(5):
+            await fastcs_bacnet({subscription_id: f"{IOC_NAME}:GF:AI1"})

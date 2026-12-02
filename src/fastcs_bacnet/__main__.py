@@ -8,7 +8,11 @@ from pathlib import Path
 from fastcs.logging import configure_logging, logger
 
 from fastcs_bacnet.core.ede_parser import parse_ede, parse_ip_mapping_file
-from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR, fastcs_bacnet
+from fastcs_bacnet.core.fastcs_bacnet import (
+    DEFAULT_IOC_NAME,
+    DEFAULT_SCREENS_DIR,
+    fastcs_bacnet,
+)
 from fastcs_bacnet.core.pv_mapping import (
     check_mapping_file_path,
     pv_names_dict,
@@ -70,6 +74,15 @@ def main(args: Sequence[str] | None = None) -> None:
     )
 
     parser.add_argument(
+        "--ioc-name",
+        type=str,
+        default=DEFAULT_IOC_NAME,
+        metavar="NAME",
+        help="The IOC's name, which prefixes its statistics PVs as NAME:STATS:... "
+        + "(default: %(default)s)",
+    )
+
+    parser.add_argument(
         "-v",
         "--version",
         action="version",
@@ -103,7 +116,11 @@ def main(args: Sequence[str] | None = None) -> None:
             return
 
     asyncio.run(
-        fastcs_bacnet(pv_names_dict(entries), screens_dir=args_namespace.screens_dir)
+        fastcs_bacnet(
+            pv_names_dict(entries),
+            screens_dir=args_namespace.screens_dir,
+            ioc_name=args_namespace.ioc_name,
+        )
     )
 
 

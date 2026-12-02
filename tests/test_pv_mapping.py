@@ -138,7 +138,7 @@ def test_cli_writes_mapping_then_starts_ioc(tmp_path: Path):
     assert read_mapping(path).values.tolist() == EXAMPLE_ROWS
     (pv_names,), kwargs = ioc.call_args
     assert sorted(pv_names.values()) == [row[-1] for row in EXAMPLE_ROWS]
-    assert kwargs == {"screens_dir": DEFAULT_SCREENS_DIR}
+    assert kwargs == {"screens_dir": DEFAULT_SCREENS_DIR, "ioc_name": "SV-BM-SERV-02"}
 
 
 def test_cli_screens_dir(tmp_path: Path):
@@ -148,7 +148,17 @@ def test_cli_screens_dir(tmp_path: Path):
     ):
         run_main("--screens-dir", str(tmp_path))
 
-    assert ioc.call_args.kwargs == {"screens_dir": tmp_path}
+    assert ioc.call_args.kwargs["screens_dir"] == tmp_path
+
+
+def test_cli_ioc_name():
+    with (
+        patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
+        patch("fastcs_bacnet.__main__.asyncio.run"),
+    ):
+        run_main("--ioc-name", "SV-BM-SERV-03")
+
+    assert ioc.call_args.kwargs["ioc_name"] == "SV-BM-SERV-03"
 
 
 @pytest.mark.parametrize(

@@ -12,11 +12,15 @@ from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
 from fastcs_bacnet.core.FastCS.statistics_controller import StatisticsController
 
 DEFAULT_SCREENS_DIR = Path("./screens")
+# The IOC's name, which prefixes its statistics PVs. The existing BMS IOC is
+# SV-BM-SERV-01.
+DEFAULT_IOC_NAME = "SV-BM-SERV-02"
 
 
 async def fastcs_bacnet(
     pv_names_dict: dict[SubscriptionID, str],
     screens_dir: Path = DEFAULT_SCREENS_DIR,
+    ioc_name: str = DEFAULT_IOC_NAME,
 ):
     """
     Runs the fastcs-bacnet application on the passed in subscriptions
@@ -26,7 +30,20 @@ async def fastcs_bacnet(
     pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
         to the name of the EPICS PV each should be served as
     screens_dir: The directory the generated Phoebus screens are written to
+    ioc_name: The IOC's name, a device name in the DLS naming convention. Its
+        statistics PVs are served as <ioc_name>:STATS:..., so no PV in
+        pv_names_dict may start with <ioc_name>:
+
+    Raises ValueError, before starting anything, if the PV names cannot all be
+    served
     """
+
+    sorted_dict = sort_dict(pv_names_dict)
+    if ioc_name in sorted_dict:
+        raise ValueError(
+            f"PV names cannot be under the IOC name {ioc_name}, which is used for "
+            "the IOC's statistics PVs"
+        )
 
     subscriptions = list(pv_names_dict.keys())
 
@@ -37,8 +54,6 @@ async def fastcs_bacnet(
 
         controllers: list[Controller] = []
 
-        sorted_dict = sort_dict(pv_names_dict)
-
         # Create each top level Controller
         for key, val in sorted_dict.items():
             controller = BacnetSubController(bacnet_client, val)
@@ -46,8 +61,7 @@ async def fastcs_bacnet(
             controllers.append(controller)
 
         statistics_controller = StatisticsController(bacnet_client)
-        # TODO: "STATS" should also be prefixed with the IOC's name
-        statistics_controller.set_path(["STATS"])
+        statistics_controller.set_path([ioc_name, "STATS"])
         controllers.append(statistics_controller)
 
         # Note that this would more properly be some kind of one-time initalisation in
