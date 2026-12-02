@@ -176,7 +176,7 @@ class DeviceSubscription:
                 app, Address(str(self._socket_address)), None, None, 3600
             )
             # In future handling code app needs to remove future from the list
-            # An exception will be raised if we dont add it
+            # An exception will be raised if we don't add it
             app._who_is_futures.append(who_is_future)  # noqa: SLF001
 
             # This will wait until it hears an IAm from the given IP address

@@ -28,6 +28,7 @@ from fastcs_bacnet.core.FastCS.statistics_controller import (
     StatisticsController,
     summarise_not_responding,
 )
+from tests.conftest import PRESENT_VALUE
 
 # Long enough that a responsive subscription never hits it, short enough to keep
 # the tests quick
@@ -62,9 +63,9 @@ class ScriptedStarts:
 
         match self.behaviours[subscription_id]:
             case "responds":
-                # BAC0 runs the callbacks in a task when an update arrives
+                # Updates arrive in a task of their own (ObjectSubscription._run)
                 asyncio.get_running_loop().create_task(
-                    subscription.cov_callback_holder.run_callbacks("present-value", 1.0)
+                    subscription.cov_callback_holder.run_callbacks(PRESENT_VALUE, 1.0)
                 )
             case "silent":
                 pass
@@ -147,7 +148,7 @@ async def test_late_update_makes_silent_subscription_active(scripted_starts):
     await client.start_subscriptions()
 
     await client.get_subscription(silent).cov_callback_holder.run_callbacks(
-        "present-value", 1.0
+        PRESENT_VALUE, 1.0
     )
 
     assert statuses(client) == {silent: SubscriptionStatus.ACTIVE}
@@ -272,7 +273,7 @@ async def wait_until(condition: Callable[[], bool], timeout: float):
 async def update_from(client: BacnetClient, subscription_id: SubscriptionID):
     """A CoV update arriving for a subscription"""
     await client.get_subscription(subscription_id).cov_callback_holder.run_callbacks(
-        "present-value", 1.0
+        PRESENT_VALUE, 1.0
     )
 
 

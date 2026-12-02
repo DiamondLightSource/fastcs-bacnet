@@ -24,7 +24,7 @@ async def fastcs_bacnet(
     This will start a FastCS EPICS IOC using the Channel Access protocol.
 
     pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
-        to the name of the name its repsective EPICS PV should be given
+        to the name of the EPICS PV each should be served as
     screens_dir: The directory the generated Phoebus screens are written to
     """
 

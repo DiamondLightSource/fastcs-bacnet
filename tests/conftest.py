@@ -3,9 +3,11 @@ import copy
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import BAC0
 import pytest
+from bacpypes3.primitivedata import PropertyIdentifier
 from fastcs.logging import LogLevel, configure_logging, intercept_std_logger, logger
 
 from tests.dummy.BAC0.bacnet_object import (
@@ -22,6 +24,10 @@ from tests.dummy.generic.device_variables.constant_variable import (
 )
 
 BACNET_SERVER_IP = "127.0.0.1"
+
+# As BACpypes3 gives it in a CoV update (PropertyIdentifier.presentValue is an int).
+# Cast, as pyright does not follow BACpypes3's metaclass to the type it makes.
+PRESENT_VALUE = cast(PropertyIdentifier, PropertyIdentifier("present-value"))
 
 
 @pytest.fixture(autouse=True)

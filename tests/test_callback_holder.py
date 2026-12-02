@@ -4,6 +4,7 @@ import asyncio
 import pytest
 
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallbackHolder
+from tests.conftest import PRESENT_VALUE
 
 
 class CallbackError(Exception):
@@ -32,7 +33,7 @@ async def test_failing_callbacks_do_not_affect_the_others(loguru_caplog):
     for callback in [failing_sync, working_sync, failing_async, slow_async]:
         holder.add(callback)
 
-    await holder.run_callbacks("present-value", 1.5)
+    await holder.run_callbacks(PRESENT_VALUE, 1.5)
 
     assert sorted(calls) == ["async present-value 1.5", "sync present-value 1.5"]
     assert "Error raised in CoV sync callback" in loguru_caplog.text
@@ -53,7 +54,7 @@ async def test_async_callbacks_run_concurrently():
     holder.add(waits_for_the_other)
     holder.add(starts)
 
-    await holder.run_callbacks("present-value", 1.0)
+    await holder.run_callbacks(PRESENT_VALUE, 1.0)
 
 
 async def test_cancelling_run_callbacks_cancels_the_callbacks():
@@ -68,7 +69,7 @@ async def test_cancelling_run_callbacks_cancels_the_callbacks():
             raise
 
     holder.add(never_finishes)
-    task = asyncio.create_task(holder.run_callbacks("present-value", 1.0))
+    task = asyncio.create_task(holder.run_callbacks(PRESENT_VALUE, 1.0))
     await asyncio.sleep(0.05)
 
     task.cancel()
@@ -90,4 +91,4 @@ async def test_errors_that_are_not_exceptions_are_not_caught():
     holder.add(fatal)
 
     with pytest.raises(FatalError):
-        await holder.run_callbacks("present-value", 1.0)
+        await holder.run_callbacks(PRESENT_VALUE, 1.0)

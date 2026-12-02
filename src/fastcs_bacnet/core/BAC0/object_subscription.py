@@ -61,7 +61,7 @@ class ObjectSubscription:
         self.cov_callback_holder = CovCallbackHolder()
         self._first_response = asyncio.Event()
 
-        # If we recieve a CoV update we know the subscription is active
+        # If we receive a CoV update we know the subscription is active
         def set_active(*_):
             self._subscription_status = SubscriptionStatus.ACTIVE
             self._first_response.set()
@@ -170,10 +170,8 @@ class ObjectSubscription:
 
                 while True:
                     identifier, value = await subscription_context.get_value()
-                    # Handled one at a time, so updates are handled in order. The
-                    # callbacks are typed as taking a str identifier, but have
-                    # always been given a PropertyIdentifier.
-                    await self.cov_callback_holder.run_callbacks(identifier, value)  # type: ignore[arg-type]
+                    # Handled one at a time, so updates are handled in order
+                    await self.cov_callback_holder.run_callbacks(identifier, value)
         except asyncio.CancelledError:
             logger.info(f"Subscription closed for {self._subscription_id}")
             raise
