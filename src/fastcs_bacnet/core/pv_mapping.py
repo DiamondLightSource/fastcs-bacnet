@@ -20,6 +20,9 @@ MAPPING_COLUMNS = [
 MAPPING_SHEET_NAME = "epics-bars-output"
 MAPPING_FILE_SUFFIXES = (".csv", ".xlsx")
 
+# Identifies an object: its device instance, object type and object instance
+type ObjectKey = tuple[int, int, int]
+
 
 @dataclass(frozen=True)
 class PvMappingEntry:
@@ -44,6 +47,19 @@ class PvMappingEntry:
 def pv_names_dict(entries: Iterable[PvMappingEntry]) -> dict[SubscriptionID, str]:
     """Map each subscription to the name of its EPICS PV"""
     return {entry.subscription_id: entry.pv_name for entry in entries}
+
+
+def object_key(entry: PvMappingEntry) -> ObjectKey:
+    """
+    Identify an entry's object by its device, object type and object instance
+
+    Sorting by this puts entries in the order of the mapping file.
+    """
+    return (
+        entry.subscription_id.socket_address.device_instance,
+        entry.object_type,
+        entry.subscription_id.object_id.object_instance,
+    )
 
 
 def check_mapping_file_path(file_path: str | Path) -> Path:
@@ -74,7 +90,7 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     """
     path = check_mapping_file_path(file_path)
 
-    rows = sorted(
+    rows = [
         (
             entry.subscription_id.socket_address.device_instance,
             # No source of device descriptions yet, so the column is left empty
@@ -85,8 +101,8 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
             entry.object_description,
             entry.pv_name,
         )
-        for entry in entries
-    )
+        for entry in sorted(entries, key=object_key)
+    ]
     data = pandas.DataFrame(rows, columns=MAPPING_COLUMNS)
 
     path.parent.mkdir(parents=True, exist_ok=True)

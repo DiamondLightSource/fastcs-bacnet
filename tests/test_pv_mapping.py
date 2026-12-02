@@ -125,6 +125,35 @@ def test_cli_export_only(tmp_path: Path, suffix: str):
     assert read_mapping(path).values.tolist() == EXAMPLE_ROWS
 
 
+def test_cli_export_only_archiver_group(tmp_path: Path):
+    path = tmp_path / "BMS.grp"
+
+    with patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc:
+        run_main("--archiver-out", str(path), "--export-only")
+
+    ioc.assert_not_called()
+    assert path.read_text().splitlines() == [
+        f"{row[-1]} {1000 if row[2] >= 3 else 1} Monitor" for row in EXAMPLE_ROWS
+    ]
+
+
+def test_cli_writes_both_files_then_starts_ioc(tmp_path: Path):
+    mapping = tmp_path / "mapping.csv"
+    group = tmp_path / "BMS.grp"
+
+    with (
+        patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
+        patch("fastcs_bacnet.__main__.asyncio.run"),
+    ):
+        run_main("--pv-mapping-out", str(mapping), "--archiver-out", str(group))
+
+    assert read_mapping(mapping)["EPICS name"].tolist() == [
+        row[-1] for row in EXAMPLE_ROWS
+    ]
+    assert len(group.read_text().splitlines()) == len(EXAMPLE_ROWS)
+    ioc.assert_called_once()
+
+
 def test_cli_writes_mapping_then_starts_ioc(tmp_path: Path):
     path = tmp_path / "mapping.csv"
 
@@ -164,7 +193,10 @@ def test_cli_ioc_name():
 @pytest.mark.parametrize(
     "extra_args, error",
     [
-        (["--export-only"], "--export-only requires --pv-mapping-out"),
+        (
+            ["--export-only"],
+            "--export-only requires --pv-mapping-out or --archiver-out",
+        ),
         (["--pv-mapping-out", "mapping.txt"], "must have one of the suffixes"),
     ],
 )
