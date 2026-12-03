@@ -208,5 +208,11 @@ class StatisticsController(Controller):
             tg.create_task(self.inactive_devices.update(inactive_devices))
 
         now = time.time()
-        for device_statistics in self._device_statistics.values():
-            await device_statistics.update(now)
+        for device_instance, device_statistics in self._device_statistics.items():
+            # An error with one device must not stop the later ones updating
+            try:
+                await device_statistics.update(now)
+            except Exception:
+                logger.exception(
+                    f"Exception updating statistics for device {device_instance}"
+                )

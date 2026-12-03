@@ -434,6 +434,44 @@ async def test_device_statistics(scripted_starts, retry_intervals):
     )
 
 
+async def test_device_statistics_error_does_not_stop_other_devices(
+    scripted_starts, retry_intervals, loguru_caplog
+):
+    client = make_client(
+        scripted_starts,
+        {
+            subscription_id(DEVICE_A, 0): RESPONDS,
+            subscription_id(DEVICE_B, 0): RESPONDS,
+        },
+    )
+    await client.start_subscriptions()
+    statistics = StatisticsController(client)
+    await statistics.initialise()
+    device_a = statistics._device_statistics[DEVICE_A.device_instance]
+    device_b = statistics._device_statistics[DEVICE_B.device_instance]
+
+    async def fails(now: float):
+        raise RuntimeError("statistics failed")
+
+    # Device A is updated first
+    assert list(statistics._device_statistics) == [
+        DEVICE_A.device_instance,
+        DEVICE_B.device_instance,
+    ]
+    device_a.update = fails  # type: ignore[method-assign]
+
+    # The scan, as FastCS runs it
+    await statistics.update_attributes()
+
+    assert device_b.last_contact.get() != ""
+    assert device_b.count_not_responding.get() == 0
+    assert (
+        f"Exception updating statistics for device {DEVICE_A.device_instance}"
+        in loguru_caplog.text
+    )
+    assert "RuntimeError: statistics failed" in loguru_caplog.text
+
+
 def test_summarise_not_responding_keeps_short_lists():
     descriptions = ["analog-input:1 no response", "analog-input:2 renewal failed"]
 
