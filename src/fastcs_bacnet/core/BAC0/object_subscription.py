@@ -41,6 +41,10 @@ class ObjectSubscription:
     _inactive_reason: str = ""
     # The exception that ended the subscription after it was made, if one did
     _error_after_subscribing: BaseException | None = None
+    # The open subscription's BACpypes3 context, while there is one
+    _subscription_context: SubscriptionContextManager | None = None
+    # The exception the last renewal failed with, if it did
+    _renewal_error: BaseException | None = None
 
     def __init__(
         self,
@@ -104,15 +108,43 @@ class ObjectSubscription:
             return False
         return True
 
+    async def renew(self) -> bool:
+        """
+        Sends the request for an active subscription again, as its renewal does
+
+        A device that restarts loses its subscriptions, without anything failing
+        here, as its notifications are unconfirmed. Renewing makes the
+        subscription again on such a device, which then sends the current value.
+        A device that kept the subscription just extends it. The next scheduled
+        renewal is a lifetime from this one, rather than also being sent.
+
+        Does nothing unless the subscription is active, or while it is already
+        being renewed. If renewing fails, the subscription is closed and becomes
+        inactive, as when its scheduled renewal fails.
+
+        Returns False if the device did not respond, True otherwise
+        """
+        context = self._subscription_context
+        if self._subscription_status != SubscriptionStatus.ACTIVE or context is None:
+            return True
+        renewing = context.refresh_subscription_task
+        if renewing is not None and not renewing.done():
+            return True
+
+        # Replaced by the one refresh_subscription schedules
+        if context.refresh_subscription_handle is not None:
+            context.refresh_subscription_handle.cancel()
+        self._renewal_error = None
+        # Wrapped by _wrap_refresh_subscription, so failures are handled
+        await context.refresh_subscription()
+        return not _is_no_response(self._renewal_error)
+
     def device_unreachable(self) -> bool:
         """
         True if the last start failed because the device did not respond at all,
         rather than rejecting the request for this object
         """
-        return (
-            isinstance(self._start_error, AbortPDU)
-            and self._start_error.apduAbortRejectReason == AbortReason.noResponse
-        )
+        return _is_no_response(self._start_error)
 
     def refused(self) -> bool:
         """
@@ -166,6 +198,7 @@ class ObjectSubscription:
                 lifetime=self._lifetime,
             ) as subscription_context:
                 subscribed = True
+                self._subscription_context = subscription_context
                 self._wrap_refresh_subscription(subscription_context)
 
                 while True:
@@ -188,6 +221,8 @@ class ObjectSubscription:
             else:
                 self._start_error = e
             self._on_failed_subscription(not subscribed)
+        finally:
+            self._subscription_context = None
 
     def _wrap_refresh_subscription(
         self, subscription_context: SubscriptionContextManager
@@ -205,8 +240,9 @@ class ObjectSubscription:
         async def report_failed_refresh_subscription():
             try:
                 await refresh_subscription()
-            except (ErrorRejectAbortNack, Exception):
+            except (ErrorRejectAbortNack, Exception) as e:
                 logger.exception("Exception in renewing subscription: ")
+                self._renewal_error = e
                 self._stop()
                 self._on_failed_subscription(False)
 
@@ -251,3 +287,11 @@ class ObjectSubscription:
 
     def get_status(self) -> SubscriptionStatus:
         return self._subscription_status
+
+
+def _is_no_response(error: BaseException | None) -> bool:
+    """True if a request failed because the device did not respond at all"""
+    return (
+        isinstance(error, AbortPDU)
+        and error.apduAbortRejectReason == AbortReason.noResponse
+    )

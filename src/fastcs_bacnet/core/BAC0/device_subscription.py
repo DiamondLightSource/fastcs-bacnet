@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import time
+from collections.abc import Awaitable, Callable
 
 from BAC0 import lite
 from bacpypes3.pdu import Address
@@ -25,6 +26,17 @@ RETRY_INTERVAL = 60.0
 # hearing from the device will not change its answer. An IAm from the device
 # retries them at once, as it may have restarted with different objects.
 REFUSED_RETRY_INTERVAL = 3600.0
+# Shortest time (in seconds) between handling IAms from a device. Handling one
+# renews every active subscription to the device, and a device also sends IAms
+# in reply to other clients' Who-Is requests, so this limits the extra traffic.
+# An IAm arriving sooner is handled once the time has passed, as it may be from
+# a restart.
+IAM_INTERVAL = 60.0
+
+# One subscription's part of a pass over a device's subscriptions (see
+# DeviceSubscription._for_each_subscription), returning False if the device did
+# not respond
+type SubscriptionStep = Callable[[ObjectSubscription], Awaitable[bool]]
 
 
 class DeviceSubscription:
@@ -41,8 +53,11 @@ class DeviceSubscription:
     _start_lock: asyncio.Lock
     # Set when a CoV update arrives from the device, showing it is reachable
     _heard_from: asyncio.Event
+    # Set when an IAm arrives from the device, until it is handled
+    _iam_received: asyncio.Event
     _retry_task: asyncio.Task
     _iam_task: asyncio.Task
+    _iam_handling_task: asyncio.Task
     # When (time.time()) this object was made, and when the device was last
     # heard from (a CoV update or an IAm), if it has been
     _created: float
@@ -55,7 +70,8 @@ class DeviceSubscription:
         initial_update_timeout: float = 30.0,
     ):
         """
-        Initialises variables and starts the IAm listening and retry processes
+        Initialises variables and starts the IAm listening and handling, and
+        retry processes
 
         bacnet_client: BAC0 device object for listening to Bacnet network
         socket_address: Address of the device this object represents
@@ -71,10 +87,12 @@ class DeviceSubscription:
         self._object_subscriptions = {}
         self._start_lock = asyncio.Lock()
         self._heard_from = asyncio.Event()
+        self._iam_received = asyncio.Event()
         self._created = time.time()
 
         # References are kept to the tasks, so they are not garbage collected
         self._iam_task = asyncio.create_task(self._listen_for_iam())
+        self._iam_handling_task = asyncio.create_task(self._handle_iams())
         self._retry_task = asyncio.create_task(self._retry_inactive_subscriptions())
 
     def add_subscription(
@@ -144,8 +162,9 @@ class DeviceSubscription:
         """
         Indefinitely listens for an IAm message from the device this object represents
 
-        When one is received, the inactive subscriptions are restarted. An error is
-        logged, and listening starts again after RETRY_INTERVAL.
+        Each one is left for _handle_iams, so listening carries on while it is
+        handled. An error is logged, and listening starts again after
+        RETRY_INTERVAL.
         """
         while True:
             try:
@@ -153,13 +172,40 @@ class DeviceSubscription:
 
                 logger.debug(f"Received Iam from device {self._socket_address}")
                 self._last_contact = time.time()
-
-                await self._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+                self._iam_received.set()
             except Exception:
                 logger.exception(
                     f"Exception listening for IAm from {self._socket_address}"
                 )
                 await asyncio.sleep(RETRY_INTERVAL)
+
+    async def _handle_iams(self):
+        """
+        Indefinitely handles IAms from the device, at most once per IAM_INTERVAL
+
+        A device that restarts loses its subscriptions, but they still look
+        active here, so its IAm renews the active subscriptions to make them
+        again, then restarts the inactive ones. IAms arriving within IAM_INTERVAL
+        of the last one handled are handled together once it has passed.
+        """
+        while True:
+            await self._iam_received.wait()
+            self._iam_received.clear()
+            # An error in handling one IAm must not stop later ones being handled
+            try:
+                logger.debug(f"Handling IAm from device {self._socket_address}")
+                # One pass after the other, with no retry between them
+                async with self._start_lock:
+                    if await self._for_each_subscription(
+                        SubscriptionStatus.ACTIVE, renew
+                    ):
+                        await self._for_each_subscription(
+                            SubscriptionStatus.INACTIVE,
+                            self._start_step(SubscriptionStatus.INACTIVE),
+                        )
+            except Exception:
+                logger.exception(f"Exception handling IAm from {self._socket_address}")
+            await asyncio.sleep(IAM_INTERVAL)
 
     async def _wait_for_iam(self):
         """Waits until an IAm is received from the device"""
@@ -231,42 +277,79 @@ class DeviceSubscription:
         include_refused: False to leave out subscriptions the device refused
 
         Each subscription is given until its first update arrives, it fails, or
-        the initial update timeout passes before the next is started, so the
-        device only handles one subscription request at a time.
+        the initial update timeout passes before the next is started. If the
+        device does not respond, the rest are left until it sends an IAm (see
+        _for_each_subscription).
+        """
+        async with self._start_lock:
+            await self._for_each_subscription(
+                state, self._start_step(state), include_refused
+            )
 
-        If the device does not respond at all, the remaining subscriptions are
-        marked inactive rather than each waiting for the request to time out. They
-        are started when an IAm is next received from the device.
+    async def _for_each_subscription(
+        self,
+        state: SubscriptionStatus,
+        step: SubscriptionStep,
+        include_refused: bool = True,
+    ) -> bool:
+        """
+        Takes a step, such as starting or renewing, for each subscription in a
+        state, one at a time, so the device only handles one subscription request
+        at a time. Must be called holding _start_lock.
+
+        include_refused: False to leave out subscriptions the device refused
+
+        If the device does not respond at all, the rest are left until it sends
+        an IAm rather than each waiting for the request to time out. Those not
+        started yet are marked inactive, so they are started then.
+
+        Returns False if the device did not respond
+        """
+        subscriptions = [
+            subscription
+            for subscription in self._object_subscriptions.values()
+            if subscription.get_status() == state
+            and (include_refused or not subscription.refused())
+        ]
+
+        for index, subscription in enumerate(subscriptions):
+            if not await step(subscription):
+                skipped = subscriptions[index + 1 :]
+                for later in skipped:
+                    later.mark_inactive()
+                logger.warning(
+                    f"Device {self._socket_address} did not respond, leaving "
+                    f"{len(skipped)} more subscription(s) until it sends an IAm"
+                )
+                return False
+        return True
+
+    def _start_step(self, state: SubscriptionStatus) -> SubscriptionStep:
+        """
+        Makes the step that starts a subscription in a state, and waits until its
+        first update arrives, it fails, or the initial update timeout passes
         """
 
-        async with self._start_lock:
-            to_start = [
-                subscription
-                for subscription in self._object_subscriptions.values()
-                if subscription.get_status() == state
-                and (include_refused or not subscription.refused())
-            ]
+        async def start(subscription: ObjectSubscription) -> bool:
+            # Skip it if its state changed while waiting for the lock
+            if not subscription.start_subscription_with_state(state):
+                return True
 
-            for index, object_subscription in enumerate(to_start):
-                # Skip it if its state changed while waiting for the lock
-                if not object_subscription.start_subscription_with_state(state):
-                    continue
-
-                responded = await object_subscription.wait_for_first_response(
-                    self._initial_update_timeout
+            responded = await subscription.wait_for_first_response(
+                self._initial_update_timeout
+            )
+            if not responded:
+                logger.warning(
+                    f"No update from {subscription.get_subscription_id()} "
+                    f"within {self._initial_update_timeout}s of subscribing, "
+                    "starting the next subscription"
                 )
-                if not responded:
-                    logger.warning(
-                        f"No update from {object_subscription.get_subscription_id()} "
-                        f"within {self._initial_update_timeout}s of subscribing, "
-                        "starting the next subscription"
-                    )
-                elif object_subscription.device_unreachable():
-                    skipped = to_start[index + 1 :]
-                    for subscription in skipped:
-                        subscription.mark_inactive()
-                    logger.warning(
-                        f"Device {self._socket_address} did not respond, leaving "
-                        f"{len(skipped)} more subscription(s) until it sends an IAm"
-                    )
-                    return
+                return True
+            return not subscription.device_unreachable()
+
+        return start
+
+
+async def renew(subscription: ObjectSubscription) -> bool:
+    """The step that renews a subscription, see ObjectSubscription.renew"""
+    return await subscription.renew()

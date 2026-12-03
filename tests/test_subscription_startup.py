@@ -509,9 +509,11 @@ async def test_retries_continue_after_an_error(
 
 class FakeWhoIsFuture:
     """Stands in for BACpypes3's WhoIsFuture, following a script of what each one
-    does: raise an error, deliver an IAm, or wait forever (once the script ends)"""
+    does: raise an error, deliver an IAm, or wait (once the script ends) until
+    deliver_iam is called"""
 
     script: list[str] = []
+    waiting: list[asyncio.Future] = []
 
     def __init__(self, *_):
         step = self.script.pop(0) if self.script else "wait"
@@ -520,6 +522,16 @@ class FakeWhoIsFuture:
         self.future = asyncio.get_running_loop().create_future()
         if step == "iam":
             self.future.set_result([object()])
+        else:
+            self.waiting.append(self.future)
+
+    @classmethod
+    def deliver_iam(cls):
+        """Deliver an IAm to the listeners waiting for one"""
+        for future in cls.waiting:
+            if not future.done():
+                future.set_result([object()])
+        cls.waiting.clear()
 
 
 @pytest.fixture
@@ -528,6 +540,7 @@ def listening_starts(monkeypatch) -> Iterator[ScriptedStarts]:
     starts = ScriptedStarts()
     monkeypatch.setattr(device_subscription, "WhoIsFuture", FakeWhoIsFuture)
     monkeypatch.setattr(FakeWhoIsFuture, "script", [])
+    monkeypatch.setattr(FakeWhoIsFuture, "waiting", [])
     with patch.object(
         ObjectSubscription,
         "_make_new_subscription_object",
@@ -568,3 +581,96 @@ async def test_iam_listening_continues_after_an_error(
         lambda: statuses(client)[unreachable] == SubscriptionStatus.ACTIVE, 2
     )
     assert "RuntimeError: listening failed" in loguru_caplog.text
+
+
+class Renewals:
+    """Records the subscriptions renewed, in order. Those in no_response get no
+    response from the device."""
+
+    def __init__(self) -> None:
+        self.renewed: list[SubscriptionID] = []
+        self.no_response: set[SubscriptionID] = set()
+
+
+@pytest.fixture
+def renewals(monkeypatch) -> Renewals:
+    """Replaces renewing a subscription with recording it, as these tests have no
+    BACnet network"""
+    renewals = Renewals()
+
+    async def renew(subscription: ObjectSubscription) -> bool:
+        subscription_id = subscription.get_subscription_id()
+        renewals.renewed.append(subscription_id)
+        await asyncio.sleep(0)
+        return subscription_id not in renewals.no_response
+
+    # raising=False, so these tests run, and fail, against code without it
+    monkeypatch.setattr(ObjectSubscription, "renew", renew, raising=False)
+    return renewals
+
+
+async def test_iam_renews_active_subscriptions(listening_starts, renewals: Renewals):
+    """A device that restarts loses its subscriptions without them failing here,
+    so its IAm renews the active ones, which makes them again"""
+    active = [subscription_id(DEVICE_A, i) for i in range(3)]
+    unreachable = subscription_id(DEVICE_A, 3)
+    behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
+    client = make_client(listening_starts, behaviours)
+    await client.start_subscriptions()
+    # Let the retry on hearing from the device during startup pass
+    await asyncio.sleep(0.1)
+    starts = listening_starts.started.count(unreachable)
+
+    FakeWhoIsFuture.deliver_iam()
+
+    # Active subscriptions are renewed one at a time, then inactive ones started
+    await wait_until(
+        lambda: listening_starts.started.count(unreachable) == starts + 1, 1
+    )
+    assert renewals.renewed == active
+
+
+async def test_iam_renewal_stops_if_the_device_does_not_respond(
+    listening_starts, renewals: Renewals
+):
+    active = [subscription_id(DEVICE_A, i) for i in range(3)]
+    unreachable = subscription_id(DEVICE_A, 3)
+    behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
+    client = make_client(listening_starts, behaviours)
+    await client.start_subscriptions()
+    await asyncio.sleep(0.1)
+    starts = listening_starts.started.count(unreachable)
+    renewals.no_response.add(active[1])
+
+    FakeWhoIsFuture.deliver_iam()
+
+    # The rest wait for the next IAm, rather than each waiting for a timeout
+    await wait_until(lambda: len(renewals.renewed) == 2, 1)
+    await asyncio.sleep(0.2)
+    assert renewals.renewed == active[:2]
+    assert listening_starts.started.count(unreachable) == starts
+
+
+async def test_iams_handled_at_most_once_per_interval(
+    listening_starts, renewals: Renewals, monkeypatch
+):
+    """Other clients' Who-Is requests make a device send IAms too, so they must
+    not each renew every subscription. One arriving too soon is not lost, as it
+    may be from a restart."""
+    interval = 0.5
+    monkeypatch.setattr(device_subscription, "IAM_INTERVAL", interval, raising=False)
+    active = subscription_id(DEVICE_A, 0)
+    client = make_client(listening_starts, {active: RESPONDS})
+    await client.start_subscriptions()
+
+    for _ in range(3):
+        FakeWhoIsFuture.deliver_iam()
+        await asyncio.sleep(0.05)
+
+    # The first is handled at once, the others together once the interval passes
+    await asyncio.sleep(0.1)
+    assert len(renewals.renewed) == 1
+    await asyncio.sleep(interval)
+    assert len(renewals.renewed) == 2
+    await asyncio.sleep(2 * interval)
+    assert len(renewals.renewed) == 2
