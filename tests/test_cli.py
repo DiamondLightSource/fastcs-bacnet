@@ -1,9 +1,291 @@
+# Tests for the command line: generate, run by hand to add IFM's new objects to
+# the mapping file, and serve, which runs the IOC from the mapping file alone
 import subprocess
 import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pandas
+import pytest
 
 from fastcs_bacnet import __version__
+from fastcs_bacnet.__main__ import main
+from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
+from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
+from fastcs_bacnet.core.ip_mapping import IpMappingError
+from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
+from tests.test_ede_parser import BMS_CONFIG_DIR, EDE_FILE, EXAMPLE_DEVICE
+
+IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
+HEADINGS = (
+    "Device,Device description,Type,Instance,Object BACnet name,"
+    "Object description,EPICS name\n"
+)
+# Another device, already in the mapping file
+OTHER_DEVICE = 555
+
+# The rows the example EDE file adds, in sorted order
+EXAMPLE_ROWS = [
+    [EXAMPLE_DEVICE, "", 0, 6, "DH'GF'Giz'AI6", "", "SV-BM-EHAHU-10:GF:GIZ:AI6"],
+    [EXAMPLE_DEVICE, "", 1, 4, "DH'GF'Giz'AO4", "", "SV-BM-EHAHU-10:GF:GIZ:AO4"],
+    [EXAMPLE_DEVICE, "", 4, 3, "DH'GF'Giz'BO3", "", "SV-BM-EHAHU-10:GF:GIZ:BO3"],
+]
+
+
+def read_mapping(path: Path) -> list[list]:
+    """Read a mapping file's rows back, keeping empty cells as empty strings"""
+    if path.suffix == ".csv":
+        data = pandas.read_csv(path, keep_default_na=False)
+    else:
+        data = pandas.read_excel(
+            path, sheet_name=MAPPING_SHEET_NAME, keep_default_na=False
+        )
+    return data.values.tolist()
+
+
+def write_ip_mapping(tmp_path: Path, *devices: int) -> Path:
+    path = tmp_path / "ip_map.csv"
+    path.write_text(
+        "device,ip\n"
+        + "".join(f"{device},10.0.0.{device % 250}\n" for device in devices)
+    )
+    return path
+
+
+def write_mapping(tmp_path: Path, rows: str) -> Path:
+    path = tmp_path / "mapping.csv"
+    path.write_text(HEADINGS + rows)
+    return path
+
+
+def generate(mapping: Path, ip_mapping: Path = IP_MAPPING_FILE, *extra_args: str):
+    # configure_logging would remove the handler loguru_caplog adds
+    with (
+        patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
+        patch("fastcs_bacnet.__main__.configure_logging"),
+    ):
+        main(
+            [
+                "generate",
+                str(mapping),
+                str(ip_mapping),
+                str(EDE_FILE),
+                BMS_CONFIG_DIR,
+                *extra_args,
+            ]
+        )
+    # Generating never starts the IOC
+    ioc.assert_not_called()
+
+
+def serve(mapping: Path, ip_mapping: Path, *extra_args: str) -> MagicMock:
+    # A plain MagicMock, as an AsyncMock would create a coroutine nothing awaits
+    with (
+        patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
+        patch("fastcs_bacnet.__main__.asyncio.run"),
+    ):
+        main(["serve", str(mapping), str(ip_mapping), *extra_args])
+    return ioc
 
 
 def test_cli_version():
     cmd = [sys.executable, "-m", "fastcs_bacnet", "--version"]
     assert subprocess.check_output(cmd).decode().strip() == __version__
+
+
+def test_cli_requires_a_command(capsys):
+    with pytest.raises(SystemExit):
+        main([])
+
+    assert "generate" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx"])
+def test_generate_starts_a_mapping_file(tmp_path: Path, suffix: str):
+    """With no mapping file yet, every object in the EDE file is new"""
+    path = tmp_path / f"mapping{suffix}"
+
+    generate(path)
+
+    assert read_mapping(path) == EXAMPLE_ROWS
+
+
+def test_generate_adds_new_objects_to_the_mapping_file(tmp_path: Path):
+    path = write_mapping(
+        tmp_path,
+        f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+        f"{EXAMPLE_DEVICE},Gizmo,0,99,IO_B,Temp,SV-BM-EHAHU-10:GF:GIZ:TEMP\n",
+    )
+
+    generate(path, write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE))
+
+    # The existing objects are kept as they were, and the new ones are on a
+    # device already known, so are given its description
+    assert read_mapping(path) == [
+        [OTHER_DEVICE, "Chiller", 0, 1, "IO_A", "Flow", "SV-BM-CH1-01:FLOW"],
+        *[[*row[:1], "Gizmo", *row[2:]] for row in EXAMPLE_ROWS[:1]],
+        [EXAMPLE_DEVICE, "Gizmo", 0, 99, "IO_B", "Temp", "SV-BM-EHAHU-10:GF:GIZ:TEMP"],
+        *[[*row[:1], "Gizmo", *row[2:]] for row in EXAMPLE_ROWS[1:]],
+    ]
+
+
+def test_generate_reports_the_new_objects(tmp_path: Path, loguru_caplog):
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+
+    generate(path, write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE))
+
+    assert (
+        f"Added 3 new object(s) to {path}, which had 1, including 1 new device(s): "
+        f"{EXAMPLE_DEVICE}" in loguru_caplog.text
+    )
+    for row in EXAMPLE_ROWS:
+        device, _, object_type, instance, object_name, _, pv_name = row
+        assert (
+            f"New PV {pv_name} for device {device} object {object_type}:{instance} "
+            f"({object_name})" in loguru_caplog.text
+        )
+
+
+def test_generate_writes_the_archiver_group(tmp_path: Path):
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,3,1,IO_A,Run,SV-BM-CH1-01:RUN\n"
+    )
+    group = tmp_path / "BMS.grp"
+
+    generate(
+        path,
+        write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE),
+        "--archiver-out",
+        str(group),
+    )
+
+    # Every object in the mapping file, not only the new ones
+    assert group.read_text().splitlines() == [
+        "SV-BM-CH1-01:RUN 1000 Monitor",
+        *[f"{row[-1]} {1000 if row[2] >= 3 else 1} Monitor" for row in EXAMPLE_ROWS],
+    ]
+
+
+def test_generate_rejects_objects_already_in_the_mapping_file(tmp_path: Path):
+    """IFM only send new objects, so one already known is a mistake, which is
+    fixed by editing the mapping file by hand"""
+    rows = f"{EXAMPLE_DEVICE},Gizmo,1,4,IO_B,Out,SV-BM-EHAHU-10:GF:GIZ:OUT\n"
+    path = write_mapping(tmp_path, rows)
+
+    with pytest.raises(
+        KnownObjectError,
+        match=rf"1 object\(s\) in EDE file .* are already in the mapping file: "
+        rf"device {EXAMPLE_DEVICE} object 1:4 \(row 9\)$",
+    ):
+        generate(path)
+
+    assert path.read_text() == HEADINGS + rows
+
+
+def test_generate_rejects_new_pv_names_already_in_the_mapping_file(tmp_path: Path):
+    rows = f"{EXAMPLE_DEVICE},Gizmo,0,99,IO_B,Temp,SV-BM-EHAHU-10:GF:GIZ:AI6\n"
+    path = write_mapping(tmp_path, rows)
+
+    with pytest.raises(
+        DuplicatePvNameError,
+        match=r"1 new PV name\(s\) from EDE file .* are already in the mapping "
+        r"file: SV-BM-EHAHU-10:GF:GIZ:AI6 \(row 10\)$",
+    ):
+        generate(path)
+
+    assert path.read_text() == HEADINGS + rows
+
+
+@pytest.mark.parametrize(
+    "rows, error",
+    [
+        # A device already in the mapping file
+        (
+            f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n",
+            rf"Device\(s\) \[{OTHER_DEVICE}\] in mapping file .* have no entry",
+        ),
+        # A new device in the EDE file
+        ("", rf"Device\(s\) \[{EXAMPLE_DEVICE}\] in EDE file .* have no entry"),
+    ],
+)
+def test_generate_rejects_devices_without_an_ip_address(
+    tmp_path: Path, rows: str, error: str
+):
+    path = write_mapping(tmp_path, rows)
+
+    with pytest.raises(IpMappingError, match=error):
+        generate(path, write_ip_mapping(tmp_path, 1))
+
+    assert path.read_text() == HEADINGS + rows
+
+
+def test_generate_rejects_unknown_suffix(tmp_path: Path, capsys):
+    with (
+        patch("fastcs_bacnet.__main__.parse_ede") as parse_ede,
+        pytest.raises(SystemExit),
+    ):
+        generate(tmp_path / "mapping.txt")
+
+    parse_ede.assert_not_called()
+    assert "must have one of the suffixes" in capsys.readouterr().err
+
+
+def test_serve_runs_the_ioc_from_the_mapping_file(tmp_path: Path):
+    path = write_mapping(
+        tmp_path,
+        f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+        f"{EXAMPLE_DEVICE},Gizmo,4,3,IO_B,Run,SV-BM-EHAHU-10:GF:GIZ:RUN\n",
+    )
+
+    ioc = serve(path, write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE))
+
+    (pv_names,), kwargs = ioc.call_args
+    assert {
+        (
+            subscription_id.socket_address.ip_address,
+            subscription_id.socket_address.device_instance,
+            subscription_id.object_id.object_type,
+            subscription_id.object_id.object_instance,
+        ): pv_name
+        for subscription_id, pv_name in pv_names.items()
+    } == {
+        ("10.0.0.55", OTHER_DEVICE, "analog-input", 1): "SV-BM-CH1-01:FLOW",
+        (
+            f"10.0.0.{EXAMPLE_DEVICE % 250}",
+            EXAMPLE_DEVICE,
+            "binary-output",
+            3,
+        ): "SV-BM-EHAHU-10:GF:GIZ:RUN",
+    }
+    assert kwargs == {"screens_dir": DEFAULT_SCREENS_DIR, "ioc_name": "SV-BM-SERV-02"}
+
+
+def test_serve_options(tmp_path: Path):
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+
+    ioc = serve(
+        path,
+        write_ip_mapping(tmp_path, OTHER_DEVICE),
+        "--screens-dir",
+        str(tmp_path),
+        "--ioc-name",
+        "SV-BM-SERV-03",
+    )
+
+    assert ioc.call_args.kwargs == {
+        "screens_dir": tmp_path,
+        "ioc_name": "SV-BM-SERV-03",
+    }
+
+
+def test_serve_rejects_devices_without_an_ip_address(tmp_path: Path):
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+
+    with pytest.raises(IpMappingError, match=rf"\[{OTHER_DEVICE}\] in mapping file"):
+        serve(path, write_ip_mapping(tmp_path, 1))

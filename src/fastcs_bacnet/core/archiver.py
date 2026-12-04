@@ -2,8 +2,11 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
-from fastcs_bacnet.core.ede_parser import object_type_as_string
-from fastcs_bacnet.core.pv_mapping import PvMappingEntry, object_key
+from fastcs_bacnet.core.pv_mapping import (
+    PvMappingEntry,
+    object_key,
+    object_type_as_string,
+)
 
 # Seconds between archived samples of each kind of object, as in the existing
 # BMS.grp. Binary objects change rarely, so are only sampled every 1000 s, but

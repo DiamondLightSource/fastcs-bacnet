@@ -5,17 +5,25 @@ from typing import Any
 import openpyxl
 import pytest
 
-from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
+from fastcs_bacnet.core.BAC0.subscription_id import (
+    IPv4SocketAddress,
+    ObjectIdentifier,
+    SubscriptionID,
+)
 from fastcs_bacnet.core.ede_parser import (
-    BACNET_PORT,
     DuplicatePvNameError,
     EdeFormatError,
     EdeObject,
-    IpMappingError,
+    KnownObjectError,
     parse_ede,
-    parse_ip_mapping_file,
     read_ede,
 )
+from fastcs_bacnet.core.ip_mapping import (
+    BACNET_PORT,
+    IpMappingError,
+    parse_ip_mapping_file,
+)
+from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 from fastcs_bacnet.core.served_names import ServedNameError
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -84,34 +92,58 @@ def test_parse_ede_uses_ip_mapping():
     assert all(entry.subscription_id.socket_address == address for entry in entries)
 
 
-def test_parse_ede_keeps_existing_pv_names():
-    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
-    existing = {(EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:GF:GIZ:EXISTING"}
+EXAMPLE_ADDRESS = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
 
-    entries = parse_ede(
-        str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing
+
+def existing_entry(object_type: int, instance: int, pv_name: str) -> PvMappingEntry:
+    """An object on the example device already in the mapping file"""
+    type_names = {0: "analog-input", 1: "analog-output"}
+    return PvMappingEntry(
+        subscription_id=SubscriptionID(
+            EXAMPLE_ADDRESS, ObjectIdentifier(type_names[object_type], instance)
+        ),
+        object_type=object_type,
+        object_name="IO_X",
+        object_description="",
+        pv_name=pv_name,
+        device_description="Gizmo",
     )
 
-    # The object given a name already keeps it, the others are given new ones
-    assert sorted(entry.pv_name for entry in entries) == [
-        "SV-BM-EHAHU-10:GF:GIZ:AI6",
-        "SV-BM-EHAHU-10:GF:GIZ:BO3",
-        "SV-BM-EHAHU-10:GF:GIZ:EXISTING",
+
+def test_parse_ede_gives_new_objects_their_device_description():
+    """The existing objects are not returned, but a new object on a device
+    already known is given the device's description"""
+    existing = [existing_entry(0, 99, "SV-BM-EHAHU-10:GF:GIZ:TEMP")]
+
+    entries = parse_ede(
+        str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
+    )
+
+    assert sorted((entry.pv_name, entry.device_description) for entry in entries) == [
+        ("SV-BM-EHAHU-10:GF:GIZ:AI6", "Gizmo"),
+        ("SV-BM-EHAHU-10:GF:GIZ:AO4", "Gizmo"),
+        ("SV-BM-EHAHU-10:GF:GIZ:BO3", "Gizmo"),
     ]
 
 
-def test_parse_ede_existing_pv_names_need_no_config(tmp_path: Path):
-    """An object with an existing name is not named again, so its device need
-    not be in bms.ini"""
-    device = 999999
-    path = write_ede_xlsx(tmp_path, [HEADINGS, ["AI1", device, "X'Y'AI1", 0, 1]])
-    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, device)
+def test_parse_ede_rejects_objects_already_known():
+    existing = [
+        existing_entry(1, 4, "SV-BM-EHAHU-10:GF:GIZ:OUT"),
+        existing_entry(0, 6, "SV-BM-EHAHU-10:GF:GIZ:IN"),
+    ]
 
-    (entry,) = parse_ede(
-        path, BMS_CONFIG_DIR, {device: address}, {(device, 0, 1): "SV-BM-X-01:AI1"}
-    )
-
-    assert entry.pv_name == "SV-BM-X-01:AI1"
+    with pytest.raises(
+        KnownObjectError,
+        match=r"^2 object\(s\) in EDE file .* are already in the mapping file: "
+        + re.escape(
+            f"device {EXAMPLE_DEVICE} object 1:4 (row 9); "
+            f"device {EXAMPLE_DEVICE} object 0:6 (row 10)"
+        )
+        + "$",
+    ):
+        parse_ede(
+            str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
+        )
 
 
 def test_parse_ede_unmapped_device():
@@ -312,30 +344,25 @@ def test_parse_ede_pv_name_starting_another(tmp_path: Path):
     ]
 
 
-def test_parse_ede_pv_names_that_cannot_be_served(tmp_path: Path):
-    """Reported before a mapping file is written, as the IOC could not start"""
-    path = write_ede_xlsx(
-        tmp_path,
-        [
-            HEADINGS,
-            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
-            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz'AI6", 0, 6],
-        ],
-    )
-    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
-    existing = {
-        # Served as SV-BM-EHAHU-10:AO4, the other object's name
-        (EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:02:AO4",
-        (EXAMPLE_DEVICE, 0, 6): "SV-BM-EHAHU-10:AO4",
-    }
+def test_parse_ede_pv_names_that_cannot_be_served():
+    """Reported before the mapping file is written, as the IOC could not start"""
+    existing = [
+        # The new SV-BM-EHAHU-10:GF:GIZ:AO4 is the start of this, so is served as
+        # SV-BM-EHAHU-10:AO4, which is the name of the other
+        existing_entry(0, 98, "SV-BM-EHAHU-10:GF:GIZ:AO4:MAX"),
+        existing_entry(0, 99, "SV-BM-EHAHU-10:AO4"),
+    ]
 
     with pytest.raises(
         ServedNameError,
-        match=r"^1 PV name\(s\) cannot be served in EDE file .*: "
+        match=r"^1 PV name\(s\) cannot be served with the new objects from EDE "
+        r"file .*: "
         + re.escape(
-            "SV-BM-EHAHU-10:02:AO4 would be served as SV-BM-EHAHU-10:AO4, "
+            "SV-BM-EHAHU-10:GF:GIZ:AO4 would be served as SV-BM-EHAHU-10:AO4, "
             "which is already the PV name of another object"
         )
         + "$",
     ):
-        parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing)
+        parse_ede(
+            str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
+        )

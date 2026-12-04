@@ -17,12 +17,9 @@ from pathlib import Path
 
 import openpyxl
 
-from fastcs_bacnet.core.ede_parser import (
-    BACNET_PORT,
-    EDE_HEADING_MARKER,
-    EDE_SHEET_NAME,
-    MAX_OBJECT_TYPE,
-)
+from fastcs_bacnet.core.ede_parser import EDE_HEADING_MARKER, EDE_SHEET_NAME
+from fastcs_bacnet.core.ip_mapping import BACNET_PORT
+from fastcs_bacnet.core.pv_mapping import MAX_OBJECT_TYPE
 
 # Column headings of the EDE file. The repeated and oddly placed headings are
 # deliberate: dls_bms reads inactive-text, active-text and unit-code from

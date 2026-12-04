@@ -1,14 +1,11 @@
-import csv
-import ipaddress
 import math
 import re
 from collections import defaultdict
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import pandas
-from bacpypes3.primitivedata import ObjectType
 from dls_bms.bms import (
     checkPvNameLength,
     createPvName,
@@ -21,13 +18,15 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
-from fastcs_bacnet.core.pv_mapping import ObjectKey, PvMappingEntry
+from fastcs_bacnet.core.ip_mapping import check_devices_mapped
+from fastcs_bacnet.core.pv_mapping import (
+    MAX_OBJECT_TYPE,
+    ObjectKey,
+    PvMappingEntry,
+    object_key,
+    object_type_as_string,
+)
 from fastcs_bacnet.core.served_names import plan_served_names
-
-# The default port all BACnet devices use by convention
-# 47808 is BAC0 in hex
-BACNET_PORT = 47808
-
 
 EDE_SHEET_NAME = "EDE"
 
@@ -50,16 +49,9 @@ REQUIRED_HEADINGS = (
     OBJECT_INSTANCE_HEADING,
 )
 
-# Only the analog and binary input, output and value types are supported
-MAX_OBJECT_TYPE = 5
-
 # Most duplicates listed in an error message, so a badly broken file does not
 # give an unreadable one
 MAX_DUPLICATES_LISTED = 10
-
-
-class IpMappingError(ValueError):
-    """Raised when the Device to IP mapping file is invalid or incomplete"""
 
 
 class EdeFormatError(ValueError):
@@ -67,7 +59,21 @@ class EdeFormatError(ValueError):
 
 
 class DuplicatePvNameError(ValueError):
-    """Raised when more than one object in an EDE file is given the same PV name"""
+    """Raised when more than one object is given the same PV name"""
+
+
+class KnownObjectError(ValueError):
+    """Raised when an object in an EDE file is already in the mapping file
+
+    IFM's EDE files list only new objects, so one already known is a mistake,
+    fixed by editing the mapping file by hand"""
+
+
+def _limited_list(items: list[str]) -> str:
+    """Join items for an error message, listing at most MAX_DUPLICATES_LISTED"""
+    unlisted = len(items) - MAX_DUPLICATES_LISTED
+    more = f"; and {unlisted} more" if unlisted > 0 else ""
+    return "; ".join(items[:MAX_DUPLICATES_LISTED]) + more
 
 
 def _duplicates_message(
@@ -88,12 +94,9 @@ def _duplicates_message(
     if not duplicates:
         return None
 
-    listed = "; ".join(duplicates[:MAX_DUPLICATES_LISTED])
-    unlisted = len(duplicates) - MAX_DUPLICATES_LISTED
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
     return (
         f"{len(duplicates)} {description}(s) appear more than once in EDE file "
-        f"{file_path}: {listed}{more}"
+        f"{file_path}: {_limited_list(duplicates)}"
     )
 
 
@@ -269,159 +272,118 @@ def read_ede(file_path: str) -> list[EdeObject]:
     return objects
 
 
-def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
-    """Create a mapping of Device IDs to IP addresses
-
-    file_path: Path to a CSV file with "device" and "ip" columns
-
-    Raises IpMappingError if the file is missing a column, has an invalid
-    Device ID or IP address, or lists the same Device ID more than once.
-    """
-
-    result: dict[int, IPv4SocketAddress] = {}
-    # utf-8-sig removes the byte-order mark that Excel adds to UTF-8 CSV exports
-    with open(file_path, encoding="utf-8-sig", newline="") as csvfile:
-        reader = csv.DictReader(csvfile, skipinitialspace=True)
-        fieldnames = [name.strip() for name in reader.fieldnames or []]
-        missing_columns = {"device", "ip"} - set(fieldnames)
-        if missing_columns:
-            raise IpMappingError(
-                f"{file_path} is missing column(s) {sorted(missing_columns)}, "
-                f"found {fieldnames}"
-            )
-        reader.fieldnames = fieldnames
-
-        for row in reader:
-            location = f"{file_path} line {reader.line_num}"
-            device_str = (row["device"] or "").strip()
-            ip_str = (row["ip"] or "").strip()
-
-            # Skip rows that are blank apart from separators, e.g. ","
-            if not device_str and not ip_str:
-                continue
-
-            try:
-                device = int(device_str)
-            except ValueError as e:
-                raise IpMappingError(
-                    f"{location}: invalid Device ID {device_str!r}"
-                ) from e
-
-            try:
-                ip = str(ipaddress.IPv4Address(ip_str))
-            except ValueError as e:
-                raise IpMappingError(
-                    f"{location}: invalid IPv4 address {ip_str!r} for device {device}"
-                ) from e
-
-            if device in result:
-                raise IpMappingError(
-                    f"{location}: duplicate Device ID {device} (IP {ip}), already "
-                    f"mapped to IP {result[device].ip_address}"
-                )
-
-            result[device] = IPv4SocketAddress(ip, BACNET_PORT, device)
-
-    return result
-
-
 def parse_ede(
     file_path: str,
     config_dir: str,
-    ip_mapping: dict[int, IPv4SocketAddress],
-    existing_pv_names: Mapping[ObjectKey, str] | None = None,
+    ip_mapping: Mapping[int, IPv4SocketAddress],
+    existing: Sequence[PvMappingEntry] = (),
 ) -> list[PvMappingEntry]:
     """
-    Creates a PvMappingEntry for each object in an EDE file, keeping the PV name
-    of each object in existing_pv_names, and naming the PVs of other objects
+    Creates a PvMappingEntry for each new object in an EDE file, naming its PV
     according to the config file
+
+    IFM's EDE files list only new objects, so they are added to the objects
+    already in the mapping file, and must not be any of them.
 
     file_path: Path to the EDE file as a string, see read_ede for its format
     config_dir: Path to the directory containing the bms config file as a string
         The file will be named bms.ini
     ip_mapping: Dictionary mapping a Device ID to its IPv4 address. Every device
         in the EDE file must be present.
-    existing_pv_names: PV names already given to objects, by device, object type
-        and object instance (see read_pv_mapping). Objects whose names are kept
-        need not be in the config file.
+    existing: The objects already in the mapping file (see read_pv_mapping). A
+        new object on one of their devices is given the device's description.
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
-    device in the EDE file is not in ip_mapping, DuplicatePvNameError if
-    more than one object is given the same PV name, and ServedNameError if the
-    PV names cannot all be served (see plan_served_names)
+    device in the EDE file is not in ip_mapping, KnownObjectError if an object
+    is already in existing, DuplicatePvNameError if more than one object is
+    given the same PV name, and ServedNameError if the PV names cannot all be
+    served (see plan_served_names)
     """
+    ede_objects = read_ede(file_path)
+    check_devices_mapped(
+        (ede_object.device_instance for ede_object in ede_objects),
+        ip_mapping,
+        f"EDE file {file_path}",
+    )
 
-    entries: list[PvMappingEntry] = []
-    unmapped_devices: set[int] = set()
-    pv_name_rows: list[tuple[Hashable, int]] = []
-
-    config_file = getBMSConfig(getIniFile(config_dir))
-    if existing_pv_names is None:
-        existing_pv_names = {}
-
-    for ede_object in read_ede(file_path):
-        device_id = ede_object.device_instance
-        if device_id not in ip_mapping:
-            unmapped_devices.add(device_id)
-            continue
-
-        subscription_id = SubscriptionID(
-            ip_mapping[device_id],
-            ObjectIdentifier(
-                object_type_as_string(ede_object.object_type),
-                ede_object.object_instance,
-            ),
+    existing_keys = {object_key(entry) for entry in existing}
+    known = [
+        f"device {ede_object.device_instance} object {ede_object.object_type}:"
+        f"{ede_object.object_instance} (row {ede_object.row})"
+        for ede_object in ede_objects
+        if _key(ede_object) in existing_keys
+    ]
+    if known:
+        raise KnownObjectError(
+            f"{len(known)} object(s) in EDE file {file_path} are already in the "
+            f"mapping file: {_limited_list(known)}"
         )
 
-        key = (device_id, ede_object.object_type, ede_object.object_instance)
-        if key in existing_pv_names:
-            pv_name = existing_pv_names[key]
-        else:
-            # dls_bms looks devices up in bms.ini by their instance as a string
-            pv_name = createPvName(
-                str(ede_object.object_instance),
-                ede_object.object_name,
-                config_file,
-                str(device_id),
-            )
-            checkPvNameLength(pv_name)
+    device_descriptions = {
+        entry.subscription_id.socket_address.device_instance: entry.device_description
+        for entry in existing
+    }
+    config_file = getBMSConfig(getIniFile(config_dir))
+    entries: list[PvMappingEntry] = []
+    pv_name_rows: list[tuple[Hashable, int]] = []
+    for ede_object in ede_objects:
+        device_id = ede_object.device_instance
+        # dls_bms looks devices up in bms.ini by their instance as a string
+        pv_name = createPvName(
+            str(ede_object.object_instance),
+            ede_object.object_name,
+            config_file,
+            str(device_id),
+        )
+        checkPvNameLength(pv_name)
         pv_name_rows.append((pv_name, ede_object.row))
 
         entries.append(
             PvMappingEntry(
-                subscription_id=subscription_id,
+                subscription_id=SubscriptionID(
+                    ip_mapping[device_id],
+                    ObjectIdentifier(
+                        object_type_as_string(ede_object.object_type),
+                        ede_object.object_instance,
+                    ),
+                ),
                 object_type=ede_object.object_type,
                 object_name=ede_object.object_name,
                 object_description=ede_object.description,
                 pv_name=pv_name,
+                device_description=device_descriptions.get(device_id, ""),
             )
-        )
-
-    if unmapped_devices:
-        raise IpMappingError(
-            f"Device(s) {sorted(unmapped_devices)} in EDE file {file_path} have no "
-            "entry in the Device to IP mapping file"
         )
 
     duplicates = _duplicates_message("PV name", _rows_by_key(pv_name_rows), file_path)
     if duplicates:
         raise DuplicatePvNameError(duplicates)
 
-    # Checked here as well as when serving them, so it is found before a mapping
-    # file is written
+    existing_pv_names = {entry.pv_name for entry in existing}
+    taken = [
+        f"{pv_name} (row {row})"
+        for pv_name, row in pv_name_rows
+        if pv_name in existing_pv_names
+    ]
+    if taken:
+        raise DuplicatePvNameError(
+            f"{len(taken)} new PV name(s) from EDE file {file_path} are already in "
+            f"the mapping file: {_limited_list(taken)}"
+        )
+
+    # Checked here as well as when serving them, so it is found before the
+    # mapping file is written
     plan_served_names(
-        {entry.subscription_id: entry.pv_name for entry in entries},
-        where=f" in EDE file {file_path}",
+        {entry.subscription_id: entry.pv_name for entry in [*existing, *entries]},
+        where=f" with the new objects from EDE file {file_path}",
     )
 
     return entries
 
 
-def object_type_as_string(object_type: int) -> str:
-    """
-    Maps integer object type to its string representation
-    """
-
-    object_type_enum = ObjectType(object_type)
-
-    return object_type_enum.asn1
+def _key(ede_object: EdeObject) -> ObjectKey:
+    return (
+        ede_object.device_instance,
+        ede_object.object_type,
+        ede_object.object_instance,
+    )

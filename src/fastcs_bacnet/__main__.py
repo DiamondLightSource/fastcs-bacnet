@@ -1,20 +1,31 @@
-"""Interface for ``python -m fastcs_bacnet``."""
+"""Interface for ``python -m fastcs_bacnet``.
+
+The system runs in two phases:
+
+generate: run by hand when IFM supply an EDE file of new devices and objects,
+    adding them to the mapping file with new PV names, so a person can check
+    them before they are served
+serve: runs the IOC from the mapping file and the Device to IP mapping file
+    alone, e.g. in Kubernetes
+"""
 
 import asyncio
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
 from pathlib import Path
 
 from fastcs.logging import configure_logging, logger
 
 from fastcs_bacnet.core.archiver import write_archiver_group
-from fastcs_bacnet.core.ede_parser import parse_ede, parse_ip_mapping_file
+from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.fastcs_bacnet import (
     DEFAULT_IOC_NAME,
     DEFAULT_SCREENS_DIR,
     fastcs_bacnet,
 )
+from fastcs_bacnet.core.ip_mapping import parse_ip_mapping_file
 from fastcs_bacnet.core.pv_mapping import (
+    PvMappingEntry,
     check_mapping_file_path,
     object_key,
     pv_names_dict,
@@ -30,133 +41,158 @@ __all__ = ["main"]
 def main(args: Sequence[str] | None = None) -> None:
     configure_logging()
 
-    description = (
-        "Start a FastCS IOC with PVs and Bacnet object subscriptions defined "
-        + "from an EDE file and a BMS config file"
+    parser = ArgumentParser(
+        description="Serve BACnet objects from the BMS as EPICS PVs with FastCS"
     )
-
-    parser = ArgumentParser(description=description)
-    parser.add_argument(
-        "ede_file_path",
-        type=str,
-        help="Filepath to the EDE file",
-    )
-
-    parser.add_argument(
-        "config_dir", type=str, help="Filepath to the directory with the bms.ini file"
-    )
-
-    parser.add_argument(
-        "ip_mapping", type=str, help="Filepath to the Device to IP mapping file"
-    )
-
-    parser.add_argument(
-        "--pv-mapping-in",
-        type=str,
-        default=None,
-        metavar="PATH",
-        help="Keep the PV names already given to objects in this mapping file "
-        + "(.csv or .xlsx, as written by --pv-mapping-out or supplied by IFM). "
-        + "Only objects not in it are given new names from the BMS config file",
-    )
-
-    parser.add_argument(
-        "--pv-mapping-out",
-        type=str,
-        default=None,
-        metavar="PATH",
-        help="Write the mapping of BACnet objects to EPICS PV names to this file "
-        + "before starting the IOC. The format (.csv or .xlsx) is taken from the "
-        + "suffix",
-    )
-
-    parser.add_argument(
-        "--archiver-out",
-        type=Path,
-        default=None,
-        metavar="PATH",
-        help="Write the EPICS Archiver group file (e.g. BMS.grp), specifying archiving "
-        "configuration for every BMS PV, to this file before starting the IOC",
-    )
-
-    parser.add_argument(
-        "--export-only",
-        action="store_true",
-        help="Write the files given by --pv-mapping-out and --archiver-out and exit "
-        + "without starting the IOC",
-    )
-
-    parser.add_argument(
-        "--screens-dir",
-        type=Path,
-        default=DEFAULT_SCREENS_DIR,
-        metavar="DIR",
-        help="Write the generated Phoebus screens to this directory "
-        + "(default: %(default)s)",
-    )
-
-    parser.add_argument(
-        "--ioc-name",
-        type=str,
-        default=DEFAULT_IOC_NAME,
-        metavar="NAME",
-        help="The IOC's name, which prefixes its statistics PVs as NAME:STATS:... "
-        + "(default: %(default)s)",
-    )
-
     parser.add_argument(
         "-v",
         "--version",
         action="version",
         version=__version__,
     )
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    args_namespace = parser.parse_args(args)
-
-    mapping_in = args_namespace.pv_mapping_in
-    mapping_out = args_namespace.pv_mapping_out
-    archiver_out = args_namespace.archiver_out
-    if args_namespace.export_only and mapping_out is None and archiver_out is None:
-        parser.error("--export-only requires --pv-mapping-out or --archiver-out")
-    # Fail before the slow EDE parsing if a file could not be read or written
-    for path in (mapping_in, mapping_out):
-        if path is not None:
-            try:
-                check_mapping_file_path(path)
-            except ValueError as e:
-                parser.error(str(e))
-
-    ip_mapping = parse_ip_mapping_file(args_namespace.ip_mapping)
-
-    existing_pv_names = {} if mapping_in is None else read_pv_mapping(mapping_in)
-
-    entries = parse_ede(
-        args_namespace.ede_file_path,
-        args_namespace.config_dir,
-        ip_mapping,
-        existing_pv_names,
+    generate_parser = commands.add_parser(
+        "generate",
+        help="Add the new objects in an EDE file from IFM to the mapping file",
+        description="Add the new devices and objects in an EDE file from IFM to "
+        "the mapping file, naming their PVs from the BMS config file, and report "
+        "them. Run by hand, so the new PV names can be checked before they are "
+        "served. Nothing is written if any check fails.",
     )
-    if mapping_in is not None:
-        kept = sum(object_key(entry) in existing_pv_names for entry in entries)
+    _add_data_arguments(generate_parser)
+    generate_parser.add_argument(
+        "ede_file_path",
+        type=str,
+        help="Filepath to the EDE file of new objects. None may already be in "
+        "the mapping file",
+    )
+    generate_parser.add_argument(
+        "config_dir",
+        type=str,
+        help="Filepath to the directory with the bms.ini file, which new PV "
+        "names are made from",
+    )
+    generate_parser.add_argument(
+        "--archiver-out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Also write the EPICS Archiver group file (e.g. BMS.grp), archiving "
+        "every PV in the mapping file",
+    )
+
+    serve_parser = commands.add_parser(
+        "serve",
+        help="Run the IOC, serving every object in the mapping file",
+        description="Run the IOC, serving every object in the mapping file as "
+        "the PV named there",
+    )
+    _add_data_arguments(serve_parser)
+    serve_parser.add_argument(
+        "--screens-dir",
+        type=Path,
+        default=DEFAULT_SCREENS_DIR,
+        metavar="DIR",
+        help="Write the generated Phoebus screens to this directory "
+        "(default: %(default)s)",
+    )
+    serve_parser.add_argument(
+        "--ioc-name",
+        type=str,
+        default=DEFAULT_IOC_NAME,
+        metavar="NAME",
+        help="The IOC's name, which prefixes its statistics PVs as NAME:STATS:... "
+        "(default: %(default)s)",
+    )
+
+    arguments = parser.parse_args(args)
+
+    # Fail before reading anything if the mapping file's format is unknown
+    try:
+        check_mapping_file_path(arguments.mapping)
+    except ValueError as e:
+        parser.error(str(e))
+
+    if arguments.command == "generate":
+        _generate(arguments)
+    else:
+        _serve(arguments)
+
+
+def _add_data_arguments(parser: ArgumentParser) -> None:
+    """Add the arguments for the files of data the IOC is served from"""
+    parser.add_argument(
+        "mapping",
+        type=Path,
+        help="Filepath to the mapping file (.csv or .xlsx) of every object and "
+        "the PV it is served as, in the format supplied to IFM",
+    )
+    parser.add_argument(
+        "ip_mapping",
+        type=str,
+        help="Filepath to the Device to IP mapping file, which must list every device",
+    )
+
+
+def _generate(arguments: Namespace) -> None:
+    """Add the new objects in the EDE file to the mapping file, and report them"""
+    mapping: Path = arguments.mapping
+    ip_mapping = parse_ip_mapping_file(arguments.ip_mapping)
+
+    existing: list[PvMappingEntry] = []
+    if mapping.exists():
+        existing = read_pv_mapping(mapping, ip_mapping)
+    else:
+        logger.warning(f"Mapping file {mapping} does not exist, so starting a new one")
+
+    new = parse_ede(arguments.ede_file_path, arguments.config_dir, ip_mapping, existing)
+    entries = [*existing, *new]
+
+    write_pv_mapping(entries, mapping)
+    if arguments.archiver_out is not None:
+        write_archiver_group(entries, arguments.archiver_out)
         logger.info(
-            f"Kept the existing PV names of {kept} objects from {mapping_in}, "
-            f"gave new names to {len(entries) - kept}"
+            f"Wrote Archiver group of {len(entries)} PVs to {arguments.archiver_out}"
+        )
+    _report_new_objects(mapping, existing, new)
+
+
+def _report_new_objects(
+    mapping: Path, existing: list[PvMappingEntry], new: list[PvMappingEntry]
+) -> None:
+    """Log the objects added to the mapping file, so their PV names can be
+    checked"""
+
+    def device(entry: PvMappingEntry) -> int:
+        return entry.subscription_id.socket_address.device_instance
+
+    known_devices = {device(entry) for entry in existing}
+    new_devices = sorted({device(entry) for entry in new} - known_devices)
+    logger.info(
+        f"Added {len(new)} new object(s) to {mapping}, which had {len(existing)}, "
+        f"including {len(new_devices)} new device(s): "
+        f"{', '.join(str(new_device) for new_device in new_devices)}"
+    )
+    for entry in sorted(new, key=object_key):
+        logger.info(
+            f"New PV {entry.pv_name} for device {device(entry)} object "
+            f"{entry.object_type}:{entry.subscription_id.object_id.object_instance} "
+            f"({entry.object_name})"
         )
 
-    if mapping_out is not None:
-        write_pv_mapping(entries, mapping_out)
-        logger.info(f"Wrote mapping of {len(entries)} PVs to {mapping_out}")
-    if archiver_out is not None:
-        write_archiver_group(entries, archiver_out)
-        logger.info(f"Wrote Archiver group of {len(entries)} PVs to {archiver_out}")
-    if args_namespace.export_only:
-        return
+
+def _serve(arguments: Namespace) -> None:
+    """Run the IOC from the mapping file"""
+    ip_mapping = parse_ip_mapping_file(arguments.ip_mapping)
+    entries = read_pv_mapping(arguments.mapping, ip_mapping)
+    logger.info(f"Serving {len(entries)} PVs from {arguments.mapping}")
 
     asyncio.run(
         fastcs_bacnet(
             pv_names_dict(entries),
-            screens_dir=args_namespace.screens_dir,
-            ioc_name=args_namespace.ioc_name,
+            screens_dir=arguments.screens_dir,
+            ioc_name=arguments.ioc_name,
         )
     )
 

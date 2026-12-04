@@ -2,13 +2,19 @@ import csv
 import math
 import os
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas
+from bacpypes3.primitivedata import ObjectType
 
-from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
+from fastcs_bacnet.core.BAC0.subscription_id import (
+    IPv4SocketAddress,
+    ObjectIdentifier,
+    SubscriptionID,
+)
+from fastcs_bacnet.core.ip_mapping import check_devices_mapped
 
 # Column headings of the BMS to EPICS mapping file supplied to IFM
 MAPPING_COLUMNS = [
@@ -24,6 +30,8 @@ MAPPING_SHEET_NAME = "epics-bars-output"
 MAPPING_FILE_SUFFIXES = (".csv", ".xlsx")
 # Most problems listed in an error message about a mapping file
 MAX_PROBLEMS_LISTED = 10
+# Only the analog and binary input, output and value object types are supported
+MAX_OBJECT_TYPE = 5
 
 # Identifies an object: its device instance, object type and object instance
 type ObjectKey = tuple[int, int, int]
@@ -44,6 +52,8 @@ class PvMappingEntry:
     object_name: BACnet object name from the EDE file
     object_description: description from the EDE file, empty if there is none
     pv_name: full name of the EPICS PV
+    device_description: description of the device, from the mapping file, empty
+        if there is none
     """
 
     subscription_id: SubscriptionID
@@ -51,6 +61,17 @@ class PvMappingEntry:
     object_name: str
     object_description: str
     pv_name: str
+    device_description: str = ""
+
+
+def object_type_as_string(object_type: int) -> str:
+    """
+    Maps integer object type to its string representation
+    """
+
+    object_type_enum = ObjectType(object_type)
+
+    return object_type_enum.asn1
 
 
 def pv_names_dict(entries: Iterable[PvMappingEntry]) -> dict[SubscriptionID, str]:
@@ -102,8 +123,7 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     rows = [
         (
             entry.subscription_id.socket_address.device_instance,
-            # No source of device descriptions yet, so the column is left empty
-            "",
+            entry.device_description,
             entry.object_type,
             entry.subscription_id.object_id.object_instance,
             entry.object_name,
@@ -166,19 +186,23 @@ def _repeated(
     )
 
 
-def read_pv_mapping(file_path: str | Path) -> dict[ObjectKey, str]:
+def read_pv_mapping(
+    file_path: str | Path, ip_mapping: Mapping[int, IPv4SocketAddress]
+) -> list[PvMappingEntry]:
     """
-    Read the existing PV name of each object from a mapping file
+    Read every object, and the PV it is served as, from a mapping file
 
     The file has the columns of MAPPING_COLUMNS, in that order, as written by
     write_pv_mapping or supplied by IFM, as CSV or Excel depending on its suffix.
-    Only the device, type, instance and EPICS name columns are read, so the
-    spelling of the headings does not matter, and a file with no heading row
-    (e.g. dls_bms's master.csv) is read too.
+    The columns are read by position, so the spelling of the headings does not
+    matter, and a file with no heading row (e.g. dls_bms's master.csv) is read too.
 
-    Raises ValueError if the suffix is not one of MAPPING_FILE_SUFFIXES, and
+    ip_mapping: the address of each device, which every device in the file must
+        have (see parse_ip_mapping_file)
+
+    Raises ValueError if the suffix is not one of MAPPING_FILE_SUFFIXES,
     PvMappingFileError if a row is invalid, or an object or a PV name appears
-    more than once.
+    more than once, and IpMappingError if a device has no address.
     """
     path = check_mapping_file_path(file_path)
     rows = _read_rows(path)
@@ -188,7 +212,7 @@ def read_pv_mapping(file_path: str | Path) -> dict[ObjectKey, str]:
     if rows and not rows[0][0].isdigit():
         first_row = 2
 
-    names: dict[ObjectKey, str] = {}
+    rows_read: list[tuple[ObjectKey, list[str]]] = []
     rows_by_object: dict[str, list[int]] = defaultdict(list)
     rows_by_name: dict[str, list[int]] = defaultdict(list)
     for row_number, row in enumerate(rows[first_row - 1 :], start=first_row):
@@ -211,11 +235,13 @@ def read_pv_mapping(file_path: str | Path) -> dict[ObjectKey, str]:
             if not text.isdigit():
                 raise PvMappingFileError(f"{location}: invalid {heading} {text!r}")
             numbers.append(int(text))
+        if numbers[1] > MAX_OBJECT_TYPE:
+            raise PvMappingFileError(f"{location}: unsupported Type {numbers[1]}")
         if not pv_name:
             raise PvMappingFileError(f"{location}: missing EPICS name")
 
         key: ObjectKey = (numbers[0], numbers[1], numbers[2])
-        names[key] = pv_name
+        rows_read.append((key, row))
         rows_by_object[f"device {key[0]} type {key[1]} instance {key[2]}"].append(
             row_number
         )
@@ -229,4 +255,21 @@ def read_pv_mapping(file_path: str | Path) -> dict[ObjectKey, str]:
         if repeated:
             raise PvMappingFileError(repeated)
 
-    return names
+    check_devices_mapped(
+        (device for (device, _, _), _ in rows_read), ip_mapping, f"mapping file {path}"
+    )
+
+    return [
+        PvMappingEntry(
+            subscription_id=SubscriptionID(
+                ip_mapping[device],
+                ObjectIdentifier(object_type_as_string(object_type), instance),
+            ),
+            object_type=object_type,
+            object_name=row[4],
+            object_description=row[5],
+            pv_name=row[6],
+            device_description=row[1],
+        )
+        for (device, object_type, instance), row in rows_read
+    ]
