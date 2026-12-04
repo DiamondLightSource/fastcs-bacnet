@@ -61,7 +61,7 @@ async def test_responding_to_device_starting(
     bac0_config_reduce_apdu_retries: Path,
 ):
     """Test that we can subscribe to a device that starts up after our client -
-    i.e. that we can respond to am IAm notification and open subscriptions"""
+    i.e. that we can respond to an I-Am notification and open subscriptions"""
 
     object_type = "analog-output"
     object_instance = 2
@@ -102,15 +102,15 @@ async def test_responding_to_device_starting(
         await bacnet_client.start_subscriptions()
         await asyncio.sleep(5)  # Ensure initial attempt to subscribe fails
 
-        # TODO: The creation of this server should emit an IAm message, but as of issue
+        # TODO: The creation of this server should emit an I-Am message, but as of issue
         # #584 in BAC0 it does not. Re-visit this test when we have a fix for that.
         device = create_bacnet_server(data)
-        # Give time for the subscription to retry after IAm received
+        # Give time for the subscription to retry after I-Am received
         await asyncio.sleep(2)
 
-    # Confirm IAm was received
+    # Confirm I-Am was received
     server_ipaddr = IPv4SocketAddress(BACNET_SERVER_IP, port, device_id)
-    assert f"Received Iam from device {server_ipaddr}" in loguru_caplog.text
+    assert f"Received I-Am from device {server_ipaddr}" in loguru_caplog.text
     # And that we have the right value
     assert present_values[-1] == approx(object_value)
 

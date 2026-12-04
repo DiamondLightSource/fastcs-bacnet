@@ -113,7 +113,7 @@ async def test_failed_subscriptions_leave_no_tasks():
     failed_callback = MagicMock()
     subscription = make_subscription(app, failed_callback)
 
-    # The first attempt, then retries e.g. after IAms
+    # The first attempt, then retries e.g. after I-Ams
     for state in [SubscriptionStatus.NOT_STARTED] + [SubscriptionStatus.INACTIVE] * 4:
         assert subscription.start_subscription_with_state(state)
         # Shows run_tasks() finds them, so the check below means something

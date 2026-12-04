@@ -53,7 +53,7 @@ class DeviceStatisticsController(Controller):
     A FastCS controller for statistics about one device
     """
 
-    # When the device was last heard from (a CoV update or an IAm), in local time
+    # When the device was last heard from (a CoV update or an I-Am), in local time
     last_contact = AttrR(String())
     # Seconds since the device was last heard from. If it never has been, the
     # seconds since the IOC started, so an alarm on it still works.

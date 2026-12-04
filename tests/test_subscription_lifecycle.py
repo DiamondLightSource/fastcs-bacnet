@@ -7,8 +7,8 @@
 # - the renewal reaches the device, which extends the subscription, but the client
 #   sees it fail, as if the acknowledgement was lost
 #
-# Dummy devices do not send an IAm when they start (BAC0 #584), so the restart an
-# IAm would trigger is done by calling _start_subscriptions_from_state directly,
+# Dummy devices do not send an I-Am when they start (BAC0 #584), so the restart an
+# I-Am would trigger is done by calling _start_subscriptions_from_state directly,
 # or the test makes the device send one.
 import asyncio
 import time
@@ -110,7 +110,7 @@ async def restart_as_on_iam(setup: Setup):
 
 
 def send_iam(setup: Setup):
-    """Make the device send an IAm to the client, as a device does when it starts"""
+    """Make the device send an I-Am to the client, as a device does when it starts"""
     setup.server._bac0_device.this_application.app.i_am(  # type: ignore[attr-defined]
         Address(f"{BACNET_SERVER_IP}:{CLIENT_PORT}")
     )
@@ -214,7 +214,7 @@ async def test_failed_renewals_do_not_leave_old_subscriptions(setup: Setup):
         await setup.server.disconnect()
         await wait_for_renewal_failure(setup)
         setup.server = make_server(setup.port)
-        # A device sends its IAm once it is running, which takes a moment
+        # A device sends its I-Am once it is running, which takes a moment
         await asyncio.sleep(1)
         await restart_as_on_iam(setup)
 
@@ -276,7 +276,9 @@ async def test_unexpected_exception_marks_subscription_failed(
 
 
 @pytest.mark.parametrize("lifetime", [LONG_LIFETIME])
-async def test_iam_from_restarted_device_renews_active_subscriptions(setup: Setup):
+async def test_iam_from_restarted_device_renews_active_subscriptions(
+    setup: Setup, loguru_caplog: pytest.LogCaptureFixture
+):
     await start_and_check(setup)
 
     # The device restarts between renewals, losing its subscriptions. Nothing is
@@ -287,17 +289,21 @@ async def test_iam_from_restarted_device_renews_active_subscriptions(setup: Setu
     assert await deliveries_of(setup, 3.0) == 0
     assert setup.subscription.get_status() == SubscriptionStatus.ACTIVE
 
-    # Its IAm renews the subscription, so the device has it again and sends the
+    # Its I-Am renews the subscription, so the device has it again and sends the
     # current value
     setup.deliveries.clear()
     send_iam(setup)
     await wait_until(lambda: 3.0 in setup.deliveries, 5, "the current value")
     assert len(setup.contexts) == 1
     assert await deliveries_of(setup, 4.0) == 1
+    assert (
+        f"Received I-Am from device {BACNET_SERVER_IP}:{setup.port}"
+        in loguru_caplog.text
+    )
 
 
 async def test_iam_renewal_keeps_one_renewal_schedule(setup: Setup):
-    """Renewing on an IAm reschedules the next renewal, rather than adding a
+    """Renewing on an I-Am reschedules the next renewal, rather than adding a
     second chain of renewals, from a device that kept its subscriptions"""
     renewals: list[float] = []
     await start_and_check(setup)
@@ -313,9 +319,9 @@ async def test_iam_renewal_keeps_one_renewal_schedule(setup: Setup):
     # About 1.5 s after subscribing, so half way to the first scheduled renewal
     await asyncio.sleep(1)
     send_iam(setup)
-    await wait_until(lambda: len(renewals) == 1, 1, "the renewal on the IAm")
+    await wait_until(lambda: len(renewals) == 1, 1, "the renewal on the I-Am")
 
-    # Renewals continue every 3 s from the one on the IAm: at 3 s and 6 s. The
+    # Renewals continue every 3 s from the one on the I-Am: at 3 s and 6 s. The
     # one that was scheduled is not also sent, so does not start a second chain.
     await asyncio.sleep(7)
     assert len(renewals) == 3

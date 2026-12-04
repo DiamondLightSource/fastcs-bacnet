@@ -167,7 +167,7 @@ async def test_unreachable_device_skips_its_other_subscriptions(
 
     # Only one request was sent to the device
     assert scripted_starts.started == [first]
-    # All are inactive, so they are started when the device sends an IAm
+    # All are inactive, so they are started when the device sends an I-Am
     assert set(statuses(client).values()) == {SubscriptionStatus.INACTIVE}
     assert "leaving 3 more subscription(s)" in loguru_caplog.text
 
@@ -180,7 +180,7 @@ async def test_unreachable_device_is_retried_in_full(scripted_starts):
     )
     await client.start_subscriptions()
 
-    # The device comes back, then sends an IAm
+    # The device comes back, then sends an I-Am
     scripted_starts.behaviours[first] = RESPONDS
     (device,) = client.get_devices()
     await device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
@@ -225,7 +225,7 @@ async def test_start_passes_do_not_overlap(scripted_starts):
     client = make_client(scripted_starts, {silent: SILENT})
     (device,) = client.get_devices()
 
-    # e.g. an IAm arriving while the subscriptions are first being started
+    # e.g. an I-Am arriving while the subscriptions are first being started
     await asyncio.wait_for(
         asyncio.gather(
             device.start_subscriptions(),
@@ -243,7 +243,7 @@ async def test_start_passes_do_not_overlap(scripted_starts):
 # Hearing from a device (a CoV update from any of its objects) shows it is
 # reachable, so its inactive subscriptions are retried, at most once per
 # RETRY_INTERVAL. Subscriptions the device refused are left until
-# REFUSED_RETRY_INTERVAL has passed, or the device sends an IAm.
+# REFUSED_RETRY_INTERVAL has passed, or the device sends an I-Am.
 
 RETRY_INTERVAL = 0.5
 REFUSED_RETRY_INTERVAL = 1.0
@@ -542,12 +542,12 @@ async def test_retries_continue_after_an_error(
     assert "RuntimeError: unexpected" in loguru_caplog.text
 
 
-# Listening for IAms from a device
+# Listening for I-Ams from a device
 
 
 class FakeWhoIsFuture:
     """Stands in for BACpypes3's WhoIsFuture, following a script of what each one
-    does: raise an error, deliver an IAm, or wait (once the script ends) until
+    does: raise an error, deliver an I-Am, or wait (once the script ends) until
     deliver_iam is called"""
 
     script: list[str] = []
@@ -565,7 +565,7 @@ class FakeWhoIsFuture:
 
     @classmethod
     def deliver_iam(cls):
-        """Deliver an IAm to the listeners waiting for one"""
+        """Deliver an I-Am to the listeners waiting for one"""
         for future in cls.waiting:
             if not future.done():
                 future.set_result([object()])
@@ -574,7 +574,7 @@ class FakeWhoIsFuture:
 
 @pytest.fixture
 def listening_starts(monkeypatch) -> Iterator[ScriptedStarts]:
-    """Like scripted_starts, but with the IAm listener running on FakeWhoIsFuture"""
+    """Like scripted_starts, but with the I-Am listener running on FakeWhoIsFuture"""
     starts = ScriptedStarts()
     monkeypatch.setattr(device_subscription, "WhoIsFuture", FakeWhoIsFuture)
     monkeypatch.setattr(FakeWhoIsFuture, "script", [])
@@ -602,18 +602,18 @@ async def test_iam_listening_continues_after_an_error(
     listening_starts, monkeypatch, loguru_caplog
 ):
     monkeypatch.setattr(device_subscription, "RETRY_INTERVAL", 0.1, raising=False)
-    # Long, so the retry task does not restart the subscription: only an IAm can
+    # Long, so the retry task does not restart the subscription: only an I-Am can
     monkeypatch.setattr(
         device_subscription, "REFUSED_RETRY_INTERVAL", 3600, raising=False
     )
-    # Listening fails once, then the device sends an IAm
+    # Listening fails once, then the device sends an I-Am
     FakeWhoIsFuture.script = ["error", "iam"]
     unreachable = subscription_id(DEVICE_A, 0)
     client = make_client(listening_starts, {unreachable: NO_RESPONSE})
     await client.start_subscriptions()
     assert statuses(client)[unreachable] == SubscriptionStatus.INACTIVE
 
-    # The device has come back, and its IAm restarts the subscription
+    # The device has come back, and its I-Am restarts the subscription
     listening_starts.behaviours[unreachable] = RESPONDS
     await wait_until(
         lambda: statuses(client)[unreachable] == SubscriptionStatus.ACTIVE, 2
@@ -649,7 +649,7 @@ def renewals(monkeypatch) -> Renewals:
 
 async def test_iam_renews_active_subscriptions(listening_starts, renewals: Renewals):
     """A device that restarts loses its subscriptions without them failing here,
-    so its IAm renews the active ones, which makes them again"""
+    so its I-Am renews the active ones, which makes them again"""
     active = [subscription_id(DEVICE_A, i) for i in range(3)]
     unreachable = subscription_id(DEVICE_A, 3)
     behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
@@ -682,7 +682,7 @@ async def test_iam_renewal_stops_if_the_device_does_not_respond(
 
     FakeWhoIsFuture.deliver_iam()
 
-    # The rest wait for the next IAm, rather than each waiting for a timeout
+    # The rest wait for the next I-Am, rather than each waiting for a timeout
     await wait_until(lambda: len(renewals.renewed) == 2, 1)
     await asyncio.sleep(0.2)
     assert renewals.renewed == active[:2]
@@ -692,7 +692,7 @@ async def test_iam_renewal_stops_if_the_device_does_not_respond(
 async def test_iams_handled_at_most_once_per_interval(
     listening_starts, renewals: Renewals, monkeypatch
 ):
-    """Other clients' Who-Is requests make a device send IAms too, so they must
+    """Other clients' Who-Is requests make a device send I-Ams too, so they must
     not each renew every subscription. One arriving too soon is not lost, as it
     may be from a restart."""
     interval = 0.5

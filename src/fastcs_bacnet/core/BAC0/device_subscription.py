@@ -23,13 +23,13 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
 # when it is heard from, so a busy device does not cause a retry on every update
 RETRY_INTERVAL = 60.0
 # Time (in seconds) between retries of subscriptions the device refused, as
-# hearing from the device will not change its answer. An IAm from the device
+# hearing from the device will not change its answer. An I-Am from the device
 # retries them at once, as it may have restarted with different objects.
 REFUSED_RETRY_INTERVAL = 3600.0
-# Shortest time (in seconds) between handling IAms from a device. Handling one
-# renews every active subscription to the device, and a device also sends IAms
+# Shortest time (in seconds) between handling I-Ams from a device. Handling one
+# renews every active subscription to the device, and a device also sends I-Ams
 # in reply to other clients' Who-Is requests, so this limits the extra traffic.
-# An IAm arriving sooner is handled once the time has passed, as it may be from
+# An I-Am arriving sooner is handled once the time has passed, as it may be from
 # a restart.
 IAM_INTERVAL = 60.0
 
@@ -53,13 +53,13 @@ class DeviceSubscription:
     _start_lock: asyncio.Lock
     # Set when a CoV update arrives from the device, showing it is reachable
     _heard_from: asyncio.Event
-    # Set when an IAm arrives from the device, until it is handled
+    # Set when an I-Am arrives from the device, until it is handled
     _iam_received: asyncio.Event
     _retry_task: asyncio.Task
     _iam_task: asyncio.Task
     _iam_handling_task: asyncio.Task
     # When (time.time()) this object was made, and when the device was last
-    # heard from (a CoV update or an IAm), if it has been
+    # heard from (a CoV update or an I-Am), if it has been
     _created: float
     _last_contact: float | None = None
 
@@ -70,7 +70,7 @@ class DeviceSubscription:
         initial_update_timeout: float = 30.0,
     ):
         """
-        Initialises variables and starts the IAm listening and handling, and
+        Initialises variables and starts the I-Am listening and handling, and
         retry processes
 
         bacnet_client: BAC0 device object for listening to Bacnet network
@@ -160,7 +160,7 @@ class DeviceSubscription:
 
     async def _listen_for_iam(self):
         """
-        Indefinitely listens for an IAm message from the device this object represents
+        Indefinitely listens for an I-Am message from the device this object represents
 
         Each one is left for _handle_iams, so listening carries on while it is
         handled. An error is logged, and listening starts again after
@@ -170,30 +170,30 @@ class DeviceSubscription:
             try:
                 await self._wait_for_iam()
 
-                logger.debug(f"Received Iam from device {self._socket_address}")
+                logger.debug(f"Received I-Am from device {self._socket_address}")
                 self._last_contact = time.time()
                 self._iam_received.set()
             except Exception:
                 logger.exception(
-                    f"Exception listening for IAm from {self._socket_address}"
+                    f"Exception listening for I-Am from {self._socket_address}"
                 )
                 await asyncio.sleep(RETRY_INTERVAL)
 
     async def _handle_iams(self):
         """
-        Indefinitely handles IAms from the device, at most once per IAM_INTERVAL
+        Indefinitely handles I-Ams from the device, at most once per IAM_INTERVAL
 
         A device that restarts loses its subscriptions, but they still look
-        active here, so its IAm renews the active subscriptions to make them
-        again, then restarts the inactive ones. IAms arriving within IAM_INTERVAL
+        active here, so its I-Am renews the active subscriptions to make them
+        again, then restarts the inactive ones. I-Ams arriving within IAM_INTERVAL
         of the last one handled are handled together once it has passed.
         """
         while True:
             await self._iam_received.wait()
             self._iam_received.clear()
-            # An error in handling one IAm must not stop later ones being handled
+            # An error in handling one I-Am must not stop later ones being handled
             try:
-                logger.debug(f"Handling IAm from device {self._socket_address}")
+                logger.debug(f"Handling I-Am from device {self._socket_address}")
                 # One pass after the other, with no retry between them
                 async with self._start_lock:
                     if await self._for_each_subscription(
@@ -204,11 +204,11 @@ class DeviceSubscription:
                             self._start_step(SubscriptionStatus.INACTIVE),
                         )
             except Exception:
-                logger.exception(f"Exception handling IAm from {self._socket_address}")
+                logger.exception(f"Exception handling I-Am from {self._socket_address}")
             await asyncio.sleep(IAM_INTERVAL)
 
     async def _wait_for_iam(self):
-        """Waits until an IAm is received from the device"""
+        """Waits until an I-Am is received from the device"""
         app = self._bacnet_client.this_application.app
 
         # This looks stupid but its exactly how they do it in BACpypes3
@@ -225,9 +225,9 @@ class DeviceSubscription:
             # An exception will be raised if we don't add it
             app._who_is_futures.append(who_is_future)  # noqa: SLF001
 
-            # This will wait until it hears an IAm from the given IP address
+            # This will wait until it hears an I-Am from the given IP address
             # OR until it times out (hardcoded to an hour right now)
-            # returns a list of IAms that match the IP
+            # returns a list of I-Ams that match the IP
             # empty list means nothing was returned
             device_found = await who_is_future.future
 
@@ -278,7 +278,7 @@ class DeviceSubscription:
 
         Each subscription is given until its first update arrives, it fails, or
         the initial update timeout passes before the next is started. If the
-        device does not respond, the rest are left until it sends an IAm (see
+        device does not respond, the rest are left until it sends an I-Am (see
         _for_each_subscription).
         """
         async with self._start_lock:
@@ -300,7 +300,7 @@ class DeviceSubscription:
         include_refused: False to leave out subscriptions the device refused
 
         If the device does not respond at all, the rest are left until it sends
-        an IAm rather than each waiting for the request to time out. Those not
+        an I-Am rather than each waiting for the request to time out. Those not
         started yet are marked inactive, so they are started then.
 
         Returns False if the device did not respond
@@ -319,7 +319,7 @@ class DeviceSubscription:
                     later.mark_inactive()
                 logger.warning(
                     f"Device {self._socket_address} did not respond, leaving "
-                    f"{len(skipped)} more subscription(s) until it sends an IAm"
+                    f"{len(skipped)} more subscription(s) until it sends an I-Am"
                 )
                 return False
         return True
