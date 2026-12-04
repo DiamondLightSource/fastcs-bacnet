@@ -1,0 +1,133 @@
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from fastcs_bacnet.core.BAC0.subscription_id import (
+    SubscriptionID,
+    find_pv_name_clashes,
+)
+
+# A part of a PV name after the device name that FastCS serves as it is. Each
+# part becomes the name of a sub-controller or attribute, which FastCS renames
+# if it is lowercase snake_case and rejects if it is all digits, and the name
+# of a group or signal on the generated screens, which pvi requires to be in
+# PascalCase.
+SERVABLE_PART = re.compile(r"(?:[A-Z][a-z0-9]*)+")
+
+# Most errors listed in a ServedNameError
+MAX_ERRORS_LISTED = 10
+
+
+class ServedNameError(ValueError):
+    """Raised when a PV name FastCS cannot serve cannot be given a name to be
+    served as instead"""
+
+
+@dataclass(frozen=True)
+class ServedNames:
+    """
+    The names objects are served as, and the aliases of those not served as
+    their PV names
+
+    names: The name each object's record is served as
+    aliases: The PV name of each record not served as its PV name, by the name
+        it is served as
+    """
+
+    names: dict[SubscriptionID, str]
+    aliases: dict[str, str]
+
+
+def plan_served_names(
+    pv_names: Mapping[SubscriptionID, str], where: str = ""
+) -> ServedNames:
+    """
+    Choose the name each object is served as, so every PV name can be served
+
+    A PV name FastCS cannot serve as it is, as a part after the device name is
+    not SERVABLE_PART or it is the start of another PV name, is served as an
+    alias of a record named <device name>:<object type initials><object
+    instance>, e.g. SV-BM-X-01:AI317 for analog-input 317.
+
+    where: added to an error message, e.g. " in EDE file x.xlsx"
+
+    Raises ValueError if a PV name appears more than once, and ServedNameError
+    if a generated name is another PV name, the start of one, or is generated
+    for more than one object
+    """
+    seen: set[str] = set()
+    for pv_name in pv_names.values():
+        if pv_name in seen:
+            raise ValueError(f"Duplicate PV name {pv_name} detected")
+        seen.add(pv_name)
+
+    starts_of_others = find_pv_name_clashes(pv_names.values())
+
+    names: dict[SubscriptionID, str] = {}
+    aliases: dict[str, str] = {}
+    pv_names_by_generated: dict[str, list[str]] = defaultdict(list)
+    for subscription_id, pv_name in pv_names.items():
+        if pv_name in starts_of_others or not _servable(pv_name):
+            served_name = _generated_name(subscription_id, pv_name)
+            pv_names_by_generated[served_name].append(pv_name)
+            aliases[served_name] = pv_name
+        else:
+            served_name = pv_name
+        names[subscription_id] = served_name
+
+    errors = _generated_name_errors(pv_names_by_generated, names.values(), seen)
+    if errors:
+        unlisted = len(errors) - MAX_ERRORS_LISTED
+        more = f"; and {unlisted} more" if unlisted > 0 else ""
+        raise ServedNameError(
+            f"{len(errors)} PV name(s) cannot be served{where}: "
+            + "; ".join(errors[:MAX_ERRORS_LISTED])
+            + more
+        )
+
+    return ServedNames(names, aliases)
+
+
+def _servable(pv_name: str) -> bool:
+    return all(SERVABLE_PART.fullmatch(part) for part in pv_name.split(":")[1:])
+
+
+def _generated_name(subscription_id: SubscriptionID, pv_name: str) -> str:
+    object_id = subscription_id.object_id
+    initials = "".join(word[0].upper() for word in object_id.object_type.split("-"))
+    device_name = pv_name.split(":")[0]
+    return f"{device_name}:{initials}{object_id.object_instance}"
+
+
+def _generated_name_errors(
+    pv_names_by_generated: dict[str, list[str]],
+    served_names: Iterable[str],
+    pv_names: set[str],
+) -> list[str]:
+    """
+    Describe each generated name that cannot be served, by the PV names it was
+    generated for
+
+    An alias cannot also be a record's name, or the IOC does not start, and a
+    record's name cannot be the start of another's, as with PV names
+    """
+    starts_of_others = find_pv_name_clashes(served_names)
+    errors = []
+    for generated, for_pv_names in sorted(pv_names_by_generated.items()):
+        if len(for_pv_names) > 1:
+            errors.append(
+                f"{' and '.join(sorted(for_pv_names))} would both be served as "
+                f"{generated}"
+            )
+        elif generated in pv_names:
+            errors.append(
+                f"{for_pv_names[0]} would be served as {generated}, which is "
+                "already the PV name of another object"
+            )
+        elif generated in starts_of_others:
+            errors.append(
+                f"{for_pv_names[0]} would be served as {generated}, which is "
+                f"also the start of {starts_of_others[generated][0]}"
+            )
+    return errors

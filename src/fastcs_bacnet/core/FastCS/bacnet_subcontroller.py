@@ -16,7 +16,7 @@ from fastcs_bacnet.core.FastCS.bacnet_attributes import (
 )
 
 
-class InvalidObjectTypeError(BaseException):
+class InvalidObjectTypeError(Exception):
     pass
 
 
@@ -32,18 +32,17 @@ class BacnetSubController(Controller):
         node: PVNode,
     ):
         """
-        Creates attributes for each subscription id given in the list
+        Creates an attribute for each PV at this level of the PV name tree, and a
+        sub-controller for each level below it
 
-        Makes sure the ip address and the port matches each subscription
-        And links CoV update callback to the FastCS Attribute
+        Links each attribute to its object's CoV updates, so the attribute is
+        updated with the object's present value
 
-        bacnet_client: NOT a BAC0.lite object but a BacnetClient object
-        ip_address: ip address of the device this controls
-        subscription_ids: list of subscriptions to make attributes for
-            must be objects on the device (same ip and port)
-        pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
-            to the name its respective EPICS PV should be given
-        port: the port number the device uses for bacnet communication (default 47808)
+        bacnet_client: NOT a BAC0.lite object but a BacnetClient object, holding the
+            subscriptions to the objects
+        node: the node of the PV name tree (see sort_dict) for this controller. Its
+            suffix maps the last part of each PV name here to the object's
+            SubscriptionID, and its children are the nodes for the sub-controllers
         """
         super().__init__(
             ios=[
@@ -102,7 +101,9 @@ def set_subscription_callback(object_subscription: ObjectSubscription, attr: Att
     Adds a CoV callback that updates the FastCS Attribute with its value
     """
 
-    async def update_attribute_callback(property_identifier: str, property_value: Any):
+    async def update_attribute_callback(
+        property_identifier: PropertyIdentifier, property_value: Any
+    ):
         if property_identifier == PropertyIdentifier.presentValue:
             await attr.update(property_value)
 

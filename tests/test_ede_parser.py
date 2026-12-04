@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ import pytest
 from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
 from fastcs_bacnet.core.ede_parser import (
     BACNET_PORT,
+    DuplicatePvNameError,
     EdeFormatError,
     EdeObject,
     IpMappingError,
@@ -14,6 +16,7 @@ from fastcs_bacnet.core.ede_parser import (
     parse_ip_mapping_file,
     read_ede,
 )
+from fastcs_bacnet.core.served_names import ServedNameError
 
 REPO_ROOT = Path(__file__).parent.parent
 EXAMPLES_DIR = REPO_ROOT / "src" / "fastcs_bacnet" / "data" / "examples"
@@ -79,6 +82,36 @@ def test_parse_ede_uses_ip_mapping():
 
     assert entries
     assert all(entry.subscription_id.socket_address == address for entry in entries)
+
+
+def test_parse_ede_keeps_existing_pv_names():
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+    existing = {(EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:GF:GIZ:EXISTING"}
+
+    entries = parse_ede(
+        str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing
+    )
+
+    # The object given a name already keeps it, the others are given new ones
+    assert sorted(entry.pv_name for entry in entries) == [
+        "SV-BM-EHAHU-10:GF:GIZ:AI6",
+        "SV-BM-EHAHU-10:GF:GIZ:BO3",
+        "SV-BM-EHAHU-10:GF:GIZ:EXISTING",
+    ]
+
+
+def test_parse_ede_existing_pv_names_need_no_config(tmp_path: Path):
+    """An object with an existing name is not named again, so its device need
+    not be in bms.ini"""
+    device = 999999
+    path = write_ede_xlsx(tmp_path, [HEADINGS, ["AI1", device, "X'Y'AI1", 0, 1]])
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, device)
+
+    (entry,) = parse_ede(
+        path, BMS_CONFIG_DIR, {device: address}, {(device, 0, 1): "SV-BM-X-01:AI1"}
+    )
+
+    assert entry.pv_name == "SV-BM-X-01:AI1"
 
 
 def test_parse_ede_unmapped_device():
@@ -180,6 +213,19 @@ def test_read_ede_description_is_optional(tmp_path: Path):
         ([HEADINGS, ["AI1", 100, "AI1", "", 7]], "row 2: invalid object-type ''"),
         ([HEADINGS, ["AI1", 100, "AI1", 8, 7]], "row 2: unsupported object-type 8"),
         ([HEADINGS, ["AI1", 100, None, 0, 7]], "row 2: missing object-name"),
+        (
+            [
+                HEADINGS,
+                ["AI1", 100, "AI1", 0, 7],
+                ["AI2", 100, "AI2", 0, 8],
+                ["AI3", 100, "AI3", 0, 7],
+            ],
+            re.escape(
+                "1 object (device, object-type, object-instance)(s) appear more "
+                "than once"
+            )
+            + r".*: \(100, 0, 7\) \(rows 2, 4\)$",
+        ),
     ],
 )
 def test_read_ede_errors(tmp_path: Path, rows: list[list[Any]], error: str):
@@ -196,3 +242,100 @@ def test_read_ede_ifm_example():
     assert objects[0] == EdeObject(
         9, 16864, "DEB'1stFlr'B1.1.01'NatV'B1.1.17'TR", 2, 317, "Room temperature"
     )
+
+
+def test_read_ede_lists_a_limited_number_of_duplicates(tmp_path: Path):
+    path = write_ede_xlsx(
+        tmp_path,
+        [HEADINGS] + [[f"AI{i}", 100, f"AI{i}", 0, i] for i in range(12)] * 2,
+    )
+
+    with pytest.raises(EdeFormatError) as error:
+        read_ede(path)
+
+    message = str(error.value)
+    assert message.startswith("12 object")
+    assert message.count("(rows ") == 10
+    assert message.endswith("; and 2 more")
+
+
+def write_duplicate_pv_ede(tmp_path: Path) -> str:
+    """An EDE file whose two objects are given the same PV name
+
+    The PV name is made from the object name, so the same name on two different
+    objects gives the same PV name."""
+    return write_ede_xlsx(
+        tmp_path,
+        [
+            HEADINGS,
+            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
+            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz'AI6", 0, 6],
+            ["AO5", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 5],
+        ],
+    )
+
+
+def test_parse_ede_duplicate_pv_names(tmp_path: Path):
+    path = write_duplicate_pv_ede(tmp_path)
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+
+    with pytest.raises(
+        DuplicatePvNameError,
+        match=r"1 PV name\(s\) appear more than once in EDE file .*: "
+        + re.escape("SV-BM-EHAHU-10:GF:GIZ:AO4 (rows 2, 4)")
+        + "$",
+    ):
+        parse_ede(
+            path,
+            BMS_CONFIG_DIR,
+            {EXAMPLE_DEVICE: address},
+        )
+
+
+def test_parse_ede_pv_name_starting_another(tmp_path: Path):
+    """A PV name that is the start of another is served as an alias, so is kept"""
+    path = write_ede_xlsx(
+        tmp_path,
+        [
+            HEADINGS,
+            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
+            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz", 0, 6],
+        ],
+    )
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+
+    entries = parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address})
+
+    assert [entry.pv_name for entry in entries] == [
+        "SV-BM-EHAHU-10:GF:GIZ:AO4",
+        "SV-BM-EHAHU-10:GF:GIZ",
+    ]
+
+
+def test_parse_ede_pv_names_that_cannot_be_served(tmp_path: Path):
+    """Reported before a mapping file is written, as the IOC could not start"""
+    path = write_ede_xlsx(
+        tmp_path,
+        [
+            HEADINGS,
+            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
+            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz'AI6", 0, 6],
+        ],
+    )
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+    existing = {
+        # Served as SV-BM-EHAHU-10:AO4, the other object's name
+        (EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:02:AO4",
+        (EXAMPLE_DEVICE, 0, 6): "SV-BM-EHAHU-10:AO4",
+    }
+
+    with pytest.raises(
+        ServedNameError,
+        match=r"^1 PV name\(s\) cannot be served in EDE file .*: "
+        + re.escape(
+            "SV-BM-EHAHU-10:02:AO4 would be served as SV-BM-EHAHU-10:AO4, "
+            "which is already the PV name of another object"
+        )
+        + "$",
+    ):
+        parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing)

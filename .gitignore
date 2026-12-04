@@ -72,3 +72,6 @@ lockfiles/
 
 # OOCalc lockfiles
 .~lock*#
+
+# fastcs default screen generation directory
+screens/

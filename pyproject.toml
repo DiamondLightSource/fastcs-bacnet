@@ -13,7 +13,7 @@ classifiers = [
 description = "Reads bacnet data to an IOC"
 dependencies = [
     "BAC0>=v2026.07.25",
-    "fastcs[epicsca] >= 0.14.0",
+    "fastcs[epicsca] >= 0.14.5",
     "epicscorelibs",
     "pandas",
     "configobj",
@@ -43,7 +43,6 @@ dev = [
 
 [project.scripts]
 fastcs-bacnet = "fastcs_bacnet.__main__:main"
-dummy-device = "fastcs_bacnet.example.example_device:main"
 bms-xml-convert = "fastcs_bacnet.bms_xml_converter:main"
 
 [project.urls]
@@ -84,8 +83,6 @@ filterwarnings = [
     # BAC0 doesn't properly close several sockets it opens
     'ignore:unclosed <socket:ResourceWarning',
     'ignore:unclosed transport:ResourceWarning',
-    # Remove this fastcs filter after next release ( > 0.14.4)
-    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning",
 ]
 # Doctest python code in docs, python code in src docstrings, test functions in tests
 testpaths = "docs src tests"

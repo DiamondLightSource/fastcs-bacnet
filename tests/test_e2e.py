@@ -1,6 +1,7 @@
 # End-to-End (e2e) tests of fastcs-bacnet
 import asyncio
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import aioca
 import numpy
@@ -15,11 +16,47 @@ from fastcs_bacnet.core.fastcs_bacnet import fastcs_bacnet
 
 from .conftest import DeviceData
 
+# The IOC's name by default, which prefixes the statistics PVs
+IOC_NAME = "SV-BM-SERV-02"
+
+
+# PV names FastCS cannot serve as they are, for the first device's first objects,
+# with the names they are served as instead
+UNSERVABLE_PV_NAMES = {
+    # The start of another PV name
+    ("analog-output", 0): ("SV-BM-TEST-01:PRES:EVAP", "SV-BM-TEST-01:AO0"),
+    # A numeric sub-controller
+    ("analog-output", 2): ("SV-BM-TEST-01:02:LV:ENERGY", "SV-BM-TEST-01:AO2"),
+    # Screen names pvi rejects
+    ("analog-input", 0): ("SV-BM-TEST-01:1F1:AHU2-BAKEOUT", "SV-BM-TEST-01:AI0"),
+    ("analog-input", 1): ("SV-BM-TEST-01:GF:DAY-OUT", "SV-BM-TEST-01:AI1"),
+}
+# Served as it is, with the PV name above that is the start of it
+SERVABLE_PV_NAME = ("analog-output", 1), "SV-BM-TEST-01:PRES:EVAP:MAX"
+
+
+@pytest.fixture
+def device_data(device_data: list[DeviceData]) -> list[DeviceData]:
+    """The usual devices, with some PV names FastCS cannot serve as they are"""
+    for object in device_data[0].object_data:
+        key = (object.object_type, object.object_instance)
+        if key in UNSERVABLE_PV_NAMES:
+            object.pv = UNSERVABLE_PV_NAMES[key][0]
+        elif key == SERVABLE_PV_NAME[0]:
+            object.pv = SERVABLE_PV_NAME[1]
+    return device_data
+
+
+@pytest.fixture
+def screens_dir(tmp_path: Path) -> Path:
+    return tmp_path / "screens"
+
 
 @pytest.fixture
 async def fastcs_application(
     bacnet_servers: None,
     device_data: list[DeviceData],
+    screens_dir: Path,
 ) -> AsyncGenerator[None]:
     """The main application under test.
 
@@ -33,7 +70,7 @@ async def fastcs_application(
             obj_id = ObjectIdentifier(object.object_type, object.object_instance)
             subscriptions.update({SubscriptionID(addr, obj_id): object.pv})
 
-    task = asyncio.create_task(fastcs_bacnet(subscriptions))
+    task = asyncio.create_task(fastcs_bacnet(subscriptions, screens_dir=screens_dir))
     yield
     task.cancel()
     await task
@@ -78,9 +115,12 @@ async def wait_for_pv_value(
 async def test_all_object_creation_subscription(
     device_data: list[DeviceData],
     fastcs_application: None,
+    screens_dir: Path,
 ):
     """Check that the FastCS application can retrieve all expected PVs from all
-    configured Devices"""
+    configured Devices
+
+    Only one IOC can be run in a process, so this is the only test that runs one"""
 
     for device in device_data:
         for object in device.object_data:
@@ -90,19 +130,59 @@ async def test_all_object_creation_subscription(
                 f"object {object}"
             )
 
+    # PV names FastCS cannot serve as they are are aliases of records with other
+    # names, which give the same values and are shown on the device's screen
+    objects = {
+        (object.object_type, object.object_instance): object
+        for object in device_data[0].object_data
+    }
+    screen = (screens_dir / "SV-BM-TEST-01.bob").read_text()
+    for key, (_, served_name) in UNSERVABLE_PV_NAMES.items():
+        assert await aioca.caget(served_name) == objects[key].expected_value
+        assert f"<pv_name>{served_name}</pv_name>" in screen
+
     # Test the StatisticsController PVs
     data = [
-        ("STATS:CountActiveDevices", 3),
-        ("STATS:CountInactiveDevices", 0),
-        ("STATS:InactiveSubscriptions", 0),
-        ("STATS:TotalDevices", 3),
-        ("STATS:TotalSubscriptions", 54),
-        ("STATS:ActiveDevices", [5555, 5678, 8765]),
-        ("STATS:InactiveDevices", []),
-        ("STATS:ActiveSubscriptions", 54),
+        (f"{IOC_NAME}:STATS:CountActiveDevices", 3),
+        (f"{IOC_NAME}:STATS:CountInactiveDevices", 0),
+        (f"{IOC_NAME}:STATS:InactiveSubscriptions", 0),
+        (f"{IOC_NAME}:STATS:TotalDevices", 3),
+        (f"{IOC_NAME}:STATS:TotalSubscriptions", 54),
+        (f"{IOC_NAME}:STATS:ActiveDevices", [5555, 5678, 8765]),
+        (f"{IOC_NAME}:STATS:InactiveDevices", []),
+        (f"{IOC_NAME}:STATS:ActiveSubscriptions", 54),
         # Don't check RunningTasks as it is a rather unstable number
-        # ("STATS:RunningTasks", 223),
+        # (f"{IOC_NAME}:STATS:RunningTasks", 223),
     ]
 
     for pv, expected_value in data:
         await wait_for_pv_value(pv, expected_value)
+
+    # Test the per-device statistics PVs
+    for device in device_data:
+        prefix = f"{IOC_NAME}:STATS:Device:{device.device_id}"
+        await wait_for_pv_value(f"{prefix}:CountNotResponding", 0)
+        # Long strings are character arrays, so ask for them as strings
+        not_responding = await aioca.caget(
+            f"{prefix}:NotResponding", datatype=aioca.DBR_CHAR_STR
+        )
+        assert not_responding == ""
+        last_contact = await aioca.caget(
+            f"{prefix}:LastContact", datatype=aioca.DBR_CHAR_STR
+        )
+        assert last_contact not in ("", "never")
+        seconds_since_contact = await aioca.caget(f"{prefix}:SecondsSinceContact")
+        assert isinstance(seconds_since_contact, float)
+        assert seconds_since_contact < 30
+
+
+async def test_pv_names_under_the_ioc_name_are_rejected():
+    """The statistics PVs are under the IOC's name, so BMS PVs cannot be"""
+    subscription_id = SubscriptionID(
+        IPv4SocketAddress("127.0.0.1", 47808, 1), ObjectIdentifier("analog-input", 1)
+    )
+
+    # Rejected before anything is started, so this does not wait for long
+    with pytest.raises(ValueError, match=f"under the IOC name {IOC_NAME}"):
+        async with asyncio.timeout(5):
+            await fastcs_bacnet({subscription_id: f"{IOC_NAME}:GF:AI1"})
