@@ -19,12 +19,10 @@ from dls_bms.bms import (
 from fastcs_bacnet.core.BAC0.subscription_id import (
     IPv4SocketAddress,
     ObjectIdentifier,
-    PvNameClashError,
     SubscriptionID,
-    find_pv_name_clashes,
-    pv_name_clashes_message,
 )
 from fastcs_bacnet.core.pv_mapping import ObjectKey, PvMappingEntry
+from fastcs_bacnet.core.served_names import plan_served_names
 
 # The default port all BACnet devices use by convention
 # 47808 is BAC0 in hex
@@ -349,8 +347,8 @@ def parse_ede(
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
     device in the EDE file is not in ip_mapping, DuplicatePvNameError if
-    more than one object is given the same PV name, and PvNameClashError if a
-    PV name is the start of another
+    more than one object is given the same PV name, and ServedNameError if the
+    PV names cannot all be served (see plan_served_names)
     """
 
     entries: list[PvMappingEntry] = []
@@ -409,16 +407,12 @@ def parse_ede(
     if duplicates:
         raise DuplicatePvNameError(duplicates)
 
-    clashes = find_pv_name_clashes(entry.pv_name for entry in entries)
-    if clashes:
-        pv_name_row = dict(pv_name_rows)
-        raise PvNameClashError(
-            pv_name_clashes_message(
-                clashes,
-                where=f" in EDE file {file_path}",
-                describe=lambda pv_name: f"{pv_name} (row {pv_name_row[pv_name]})",
-            )
-        )
+    # Checked here as well as when serving them, so it is found before a mapping
+    # file is written
+    plan_served_names(
+        {entry.subscription_id: entry.pv_name for entry in entries},
+        where=f" in EDE file {file_path}",
+    )
 
     return entries
 

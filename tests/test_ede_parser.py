@@ -5,10 +5,7 @@ from typing import Any
 import openpyxl
 import pytest
 
-from fastcs_bacnet.core.BAC0.subscription_id import (
-    IPv4SocketAddress,
-    PvNameClashError,
-)
+from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
 from fastcs_bacnet.core.ede_parser import (
     BACNET_PORT,
     DuplicatePvNameError,
@@ -19,6 +16,7 @@ from fastcs_bacnet.core.ede_parser import (
     parse_ip_mapping_file,
     read_ede,
 )
+from fastcs_bacnet.core.served_names import ServedNameError
 
 REPO_ROOT = Path(__file__).parent.parent
 EXAMPLES_DIR = REPO_ROOT / "src" / "fastcs_bacnet" / "data" / "examples"
@@ -295,8 +293,7 @@ def test_parse_ede_duplicate_pv_names(tmp_path: Path):
 
 
 def test_parse_ede_pv_name_starting_another(tmp_path: Path):
-    """A PV name that is the start of another cannot be served by FastCS, so is
-    reported before a mapping file is written"""
+    """A PV name that is the start of another is served as an alias, so is kept"""
     path = write_ede_xlsx(
         tmp_path,
         [
@@ -307,13 +304,38 @@ def test_parse_ede_pv_name_starting_another(tmp_path: Path):
     )
     address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
 
+    entries = parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address})
+
+    assert [entry.pv_name for entry in entries] == [
+        "SV-BM-EHAHU-10:GF:GIZ:AO4",
+        "SV-BM-EHAHU-10:GF:GIZ",
+    ]
+
+
+def test_parse_ede_pv_names_that_cannot_be_served(tmp_path: Path):
+    """Reported before a mapping file is written, as the IOC could not start"""
+    path = write_ede_xlsx(
+        tmp_path,
+        [
+            HEADINGS,
+            ["AO4", EXAMPLE_DEVICE, "DH'GF'Giz'AO4", 1, 4],
+            ["AI6", EXAMPLE_DEVICE, "DH'GF'Giz'AI6", 0, 6],
+        ],
+    )
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+    existing = {
+        # Served as SV-BM-EHAHU-10:AO4, the other object's name
+        (EXAMPLE_DEVICE, 1, 4): "SV-BM-EHAHU-10:02:AO4",
+        (EXAMPLE_DEVICE, 0, 6): "SV-BM-EHAHU-10:AO4",
+    }
+
     with pytest.raises(
-        PvNameClashError,
-        match=r"^1 PV name\(s\) .* in EDE file .*: "
+        ServedNameError,
+        match=r"^1 PV name\(s\) cannot be served in EDE file .*: "
         + re.escape(
-            "SV-BM-EHAHU-10:GF:GIZ (row 3) is also the start of "
-            "SV-BM-EHAHU-10:GF:GIZ:AO4 (row 2)"
+            "SV-BM-EHAHU-10:02:AO4 would be served as SV-BM-EHAHU-10:AO4, "
+            "which is already the PV name of another object"
         )
         + "$",
     ):
-        parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address})
+        parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address}, existing)

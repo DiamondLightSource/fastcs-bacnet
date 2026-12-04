@@ -1,6 +1,7 @@
 # End-to-End (e2e) tests of fastcs-bacnet
 import asyncio
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import aioca
 import numpy
@@ -19,10 +20,43 @@ from .conftest import DeviceData
 IOC_NAME = "SV-BM-SERV-02"
 
 
+# PV names FastCS cannot serve as they are, for the first device's first objects,
+# with the names they are served as instead
+UNSERVABLE_PV_NAMES = {
+    # The start of another PV name
+    ("analog-output", 0): ("SV-BM-TEST-01:PRES:EVAP", "SV-BM-TEST-01:AO0"),
+    # A numeric sub-controller
+    ("analog-output", 2): ("SV-BM-TEST-01:02:LV:ENERGY", "SV-BM-TEST-01:AO2"),
+    # Screen names pvi rejects
+    ("analog-input", 0): ("SV-BM-TEST-01:1F1:AHU2-BAKEOUT", "SV-BM-TEST-01:AI0"),
+    ("analog-input", 1): ("SV-BM-TEST-01:GF:DAY-OUT", "SV-BM-TEST-01:AI1"),
+}
+# Served as it is, with the PV name above that is the start of it
+SERVABLE_PV_NAME = ("analog-output", 1), "SV-BM-TEST-01:PRES:EVAP:MAX"
+
+
+@pytest.fixture
+def device_data(device_data: list[DeviceData]) -> list[DeviceData]:
+    """The usual devices, with some PV names FastCS cannot serve as they are"""
+    for object in device_data[0].object_data:
+        key = (object.object_type, object.object_instance)
+        if key in UNSERVABLE_PV_NAMES:
+            object.pv = UNSERVABLE_PV_NAMES[key][0]
+        elif key == SERVABLE_PV_NAME[0]:
+            object.pv = SERVABLE_PV_NAME[1]
+    return device_data
+
+
+@pytest.fixture
+def screens_dir(tmp_path: Path) -> Path:
+    return tmp_path / "screens"
+
+
 @pytest.fixture
 async def fastcs_application(
     bacnet_servers: None,
     device_data: list[DeviceData],
+    screens_dir: Path,
 ) -> AsyncGenerator[None]:
     """The main application under test.
 
@@ -36,7 +70,7 @@ async def fastcs_application(
             obj_id = ObjectIdentifier(object.object_type, object.object_instance)
             subscriptions.update({SubscriptionID(addr, obj_id): object.pv})
 
-    task = asyncio.create_task(fastcs_bacnet(subscriptions))
+    task = asyncio.create_task(fastcs_bacnet(subscriptions, screens_dir=screens_dir))
     yield
     task.cancel()
     await task
@@ -81,9 +115,12 @@ async def wait_for_pv_value(
 async def test_all_object_creation_subscription(
     device_data: list[DeviceData],
     fastcs_application: None,
+    screens_dir: Path,
 ):
     """Check that the FastCS application can retrieve all expected PVs from all
-    configured Devices"""
+    configured Devices
+
+    Only one IOC can be run in a process, so this is the only test that runs one"""
 
     for device in device_data:
         for object in device.object_data:
@@ -92,6 +129,17 @@ async def test_all_object_creation_subscription(
                 f"Did not find expected value for device {device.device_name} "
                 f"object {object}"
             )
+
+    # PV names FastCS cannot serve as they are are aliases of records with other
+    # names, which give the same values and are shown on the device's screen
+    objects = {
+        (object.object_type, object.object_instance): object
+        for object in device_data[0].object_data
+    }
+    screen = (screens_dir / "SV-BM-TEST-01.bob").read_text()
+    for key, (_, served_name) in UNSERVABLE_PV_NAMES.items():
+        assert await aioca.caget(served_name) == objects[key].expected_value
+        assert f"<pv_name>{served_name}</pv_name>" in screen
 
     # Test the StatisticsController PVs
     data = [

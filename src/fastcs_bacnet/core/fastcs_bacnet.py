@@ -3,13 +3,16 @@ from pathlib import Path
 from BAC0 import start
 from fastcs.controllers import Controller
 from fastcs.launch import FastCS
+from fastcs.logging import logger
 from fastcs.transports.epics import EpicsGUIOptions
 from fastcs.transports.epics.ca import EpicsCATransport
+from fastcs.transports.epics.options import EpicsCAOptions
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID, sort_dict
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
 from fastcs_bacnet.core.FastCS.statistics_controller import StatisticsController
+from fastcs_bacnet.core.served_names import plan_served_names
 
 DEFAULT_SCREENS_DIR = Path("./screens")
 # The IOC's name, which prefixes its statistics PVs. The existing BMS IOC is
@@ -34,23 +37,38 @@ async def fastcs_bacnet(
         statistics PVs are served as <ioc_name>:STATS:..., so no PV in
         pv_names_dict may start with <ioc_name>:
 
+    A PV name FastCS cannot serve is served as an alias of a record with a
+    generated name (see plan_served_names), which is the name the screens show.
+
     Raises ValueError, before starting anything, if the PV names cannot all be
     served
     """
 
-    sorted_dict = sort_dict(pv_names_dict)
+    served_names = plan_served_names(pv_names_dict)
+    sorted_dict = sort_dict(served_names.names)
     if ioc_name in sorted_dict:
         raise ValueError(
             f"PV names cannot be under the IOC name {ioc_name}, which is used for "
             "the IOC's statistics PVs"
         )
 
+    if served_names.aliases:
+        logger.info(
+            f"Serving {len(served_names.aliases)} PV(s) FastCS cannot serve as "
+            "they are as aliases of records with generated names"
+        )
+        for served_name, pv_name in served_names.aliases.items():
+            logger.debug(f"Serving {pv_name} as an alias of {served_name}")
+
     subscriptions = list(pv_names_dict.keys())
 
     async with start() as bac0:
         bacnet_client = BacnetClient(bac0, initial_subscriptions=subscriptions)
         gui_options = EpicsGUIOptions(output_dir=screens_dir, title="BMS GUIs")
-        epics_ca = EpicsCATransport(gui=gui_options)
+        epics_ca = EpicsCATransport(
+            epicsca=EpicsCAOptions(aliases=dict(served_names.aliases)),
+            gui=gui_options,
+        )
 
         controllers: list[Controller] = []
 

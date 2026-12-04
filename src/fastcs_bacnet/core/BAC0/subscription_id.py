@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import astuple, dataclass, field
 
 
@@ -101,27 +101,16 @@ def find_pv_name_clashes(pv_names: Iterable[str]) -> dict[str, list[str]]:
     return dict(sorted(clashes.items()))
 
 
-def pv_name_clashes_message(
-    clashes: dict[str, list[str]],
-    where: str = "",
-    describe: Callable[[str], str] = str,
-) -> str:
-    """
-    Describe PV name clashes found by find_pv_name_clashes
-
-    where: added after the count, e.g. " in EDE file x.xlsx"
-    describe: how to show each PV name, e.g. with the row it comes from
-    """
+def pv_name_clashes_message(clashes: dict[str, list[str]]) -> str:
+    """Describe PV name clashes found by find_pv_name_clashes"""
     listed = []
     for name, longer in list(clashes.items())[:MAX_CLASHES_LISTED]:
         others = f" and {len(longer) - 1} other PV name(s)" if len(longer) > 1 else ""
-        listed.append(
-            f"{describe(name)} is also the start of {describe(longer[0])}{others}"
-        )
+        listed.append(f"{name} is also the start of {longer[0]}{others}")
     unlisted = len(clashes) - MAX_CLASHES_LISTED
     more = f"; and {unlisted} more" if unlisted > 0 else ""
     return (
-        f"{len(clashes)} PV name(s) are also the start of other PV names{where}, "
+        f"{len(clashes)} PV name(s) are also the start of other PV names, "
         f"which cannot both be served: {'; '.join(listed)}{more}"
     )
 
@@ -131,7 +120,8 @@ def sort_dict(pv_names_dict: dict[SubscriptionID, str]) -> dict[str, "PVNode"]:
     the EPICS PV naming convention. Each layer represents a colon delimiter.
 
     Raises ValueError if a PV name appears more than once, and PvNameClashError if
-    a PV name is the start of another"""
+    a PV name is the start of another. Names chosen by plan_served_names are
+    neither."""
     # Invert dictionary as we want to group info by PV name, not by subscription ID
     inverted_dict: dict[str, SubscriptionID] = {}
 
