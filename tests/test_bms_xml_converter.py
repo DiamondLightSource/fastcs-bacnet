@@ -17,11 +17,8 @@ from fastcs_bacnet.bms_xml_converter import (
     write_ip_mapping,
 )
 from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
-from fastcs_bacnet.core.ede_parser import (
-    BACNET_PORT,
-    parse_ede,
-    parse_ip_mapping_file,
-)
+from fastcs_bacnet.core.ede_parser import parse_ede
+from fastcs_bacnet.core.ip_mapping import BACNET_PORT, parse_ip_mapping_file
 from tests.test_ede_parser import BMS_CONFIG_DIR
 
 # Structure copied from dls-last-saved.xml. Device 193 is in the test bms.ini.
