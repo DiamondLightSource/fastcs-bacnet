@@ -3,32 +3,287 @@
 [![PyPI](https://img.shields.io/pypi/v/fastcs-bacnet.svg)](https://pypi.org/project/fastcs-bacnet)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
-# fastcs_bacnet
+# fastcs-bacnet
 
-Reads bacnet data to an IOC
+Serves the BACnet objects of Diamond's Building Management System (BMS) as EPICS
+Channel Access PVs, using [FastCS](https://github.com/DiamondLightSource/FastCS).
 
-This is where you should write a short paragraph that describes what your module does,
-how it does it, and why people should use it.
+The IOC subscribes to each object with a BACnet change of value (CoV) subscription,
+rather than polling, so it adds as little traffic to the BMS network as possible.
+Each update the device sends is written straight to the object's PV. The IOC also
+generates Phoebus screens for every PV, and serves statistics PVs that show which
+devices and objects are responding.
 
 What            | Where
 :---:           | :---:
 Source          | <https://github.com/DiamondLightSource/fastcs-bacnet>
 PyPI            | `pip install fastcs-bacnet`
-Docker          | `docker run ghcr.io/diamondlightsource/fastcs-bacnet:latest`
+Container       | `ghcr.io/diamondlightsource/fastcs-bacnet:<version>`
 Releases        | <https://github.com/DiamondLightSource/fastcs-bacnet/releases>
 
-This is where you should put some images or code snippets that illustrate
-some relevant examples. If it is a library then you might put some
-introductory code here:
+## How it is used
 
-```python
-from fastcs_bacnet import __version__
+The system runs in two phases, as two subcommands of `fastcs-bacnet`:
 
-print(f"Hello fastcs_bacnet {__version__}")
+1. **`generate`**, run by hand whenever IFM deliver an EDE file of new BACnet
+   devices and objects. It names a PV for each new object, adds them to the
+   **mapping file** of every object served, and reports them so the names can be
+   checked before they are served.
+2. **`serve`**, run in Kubernetes, which runs the IOC from the mapping file and
+   the Device to IP mapping file alone.
+
+```
+  EDE file from IFM ─┐
+  bms.ini ───────────┼──▶ fastcs-bacnet generate ──▶ mapping file ──┐
+  Device to IP map ──┘          (by hand)          (+ BMS.grp)      │
+                                                                    ▼
+                         Device to IP map ──▶ fastcs-bacnet serve ──▶ PVs + screens
+                                                  (Kubernetes)
 ```
 
-Or if it is a commandline tool then you might put some example commands here:
+Doing all the naming by hand first means any problem with a new PV name is found
+by a person running `generate`, not by the IOC failing to start in Kubernetes.
+
+## The files
+
+### EDE file (input to `generate`, from IFM)
+
+An Excel workbook with a sheet named `EDE`, listing **only the new** BACnet objects,
+one per row. The row of column headings starts with `# keyname`, and the columns
+are found by their headings, so their order does not matter. These columns are
+used:
+
+Heading               | Meaning
+---                   | ---
+`device-obj-instance` | The BACnet device instance of the object's device
+`object-name`         | The object's BACnet name, from which its PV name is made
+`object-type`         | The BACnet object type code (see below)
+`object-instance`     | The object's instance on its device
+`description`         | The object's description (optional)
+
+Only analog and binary objects are supported: object types 0 to 5
+(analog-input, analog-output, analog-value, binary-input, binary-output and
+binary-value). Blank rows, and rows starting with `#`, are skipped.
+
+[`src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx`](src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx)
+is an example, for the test "gizmo" device on the controls development network.
+
+### Device to IP mapping file (input to both commands)
+
+A CSV file with `device` and `ip` columns, giving the IPv4 address of every BACnet
+device, for example:
+
+```csv
+device,ip
+2098177,172.23.240.101
+```
+
+Every device in the mapping file and the EDE file must be listed. A device may
+only be listed once, and an IP address may only be given to one device. Devices
+are reached on the standard BACnet port, 47808.
+
+[`src/fastcs_bacnet/data/examples/device_ip_mapping.csv`](src/fastcs_bacnet/data/examples/device_ip_mapping.csv)
+is an example.
+
+### `bms.ini` (input to `generate`)
+
+The BMS configuration file that `dls_bms` (the `src/dls_bms` git submodule) uses to
+make a DLS-style PV name from each object's BACnet name and device. `generate` is
+given the directory that holds it, such as `src/dls_bms/tests/`.
+
+### Mapping file (written by `generate`, input to `serve`)
+
+The list of every object served and the PV it is served as. It is in the format of
+the BMS to EPICS mapping file supplied to IFM, which tells them which PV is which
+BMS point, and may be either a `.csv` file or an `.xlsx` workbook (with a sheet
+named `epics-bars-output`). Its columns are:
+
+```csv
+Device,Device description,Type,Instance,Object BACnet name,Object description,EPICS name
+2098177,,0,6,DH'GF'Giz'AI6,,SV-BM-EHAHU-10:GF:GIZ:AI6
+2098177,,1,4,DH'GF'Giz'AO4,,SV-BM-EHAHU-10:GF:GIZ:AO4
+2098177,,4,3,DH'GF'Giz'BO3,,SV-BM-EHAHU-10:GF:GIZ:BO3
+```
+
+`generate` updates it in place, so the same file is the input next time IFM send
+new objects. To change an object already in it, such as to rename its PV, edit the
+file by hand.
+
+## `generate`: adding new objects from IFM
 
 ```
-python -m fastcs_bacnet --version
+fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE CONFIG_DIR [--archiver-out PATH] [--log-level LEVEL]
 ```
+
+For example, to add the gizmo's objects to `gizmo_mapping.csv`:
+
+```console
+$ fastcs-bacnet generate gizmo_mapping.csv \
+    src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
+    src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx \
+    src/dls_bms/tests/ \
+    --archiver-out BMS.grp
+W Mapping file gizmo_mapping.csv does not exist, so starting a new one
+I Added 3 new object(s) to gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
+I New PV SV-BM-EHAHU-10:GF:GIZ:AI6 for device 2098177 object 0:6 (DH'GF'Giz'AI6)
+I New PV SV-BM-EHAHU-10:GF:GIZ:AO4 for device 2098177 object 1:4 (DH'GF'Giz'AO4)
+I New PV SV-BM-EHAHU-10:GF:GIZ:BO3 for device 2098177 object 4:3 (DH'GF'Giz'BO3)
+```
+
+(Log lines are shortened here: each also has a timestamp and the source of the
+message.)
+
+`generate`:
+
+1. reads the mapping file, if it exists, or starts a new one;
+2. reads the EDE file, and names a PV for each new object from `bms.ini`. A new
+   object on a device already in the mapping file is given that device's
+   description;
+3. checks everything below, and only if every check passes, writes the mapping
+   file back with the new objects added, sorted by device and object;
+4. with `--archiver-out`, also writes the EPICS Archiver group file (e.g.
+   `BMS.grp`), archiving the PV of **every** object in the mapping file;
+5. logs each new object and its PV name, for you to check.
+
+It stops, writing nothing, if:
+
+- an object in the EDE file is already in the mapping file. IFM's EDE files should
+  only list new objects, so a known one is a mistake; to change an existing object,
+  edit the mapping file by hand;
+- a new PV name is given to more than one object, or is already in the mapping file;
+- a device in either file has no IP address in the Device to IP mapping file;
+- a PV name could not be served (see [PV names](#pv-names) below).
+
+
+## `serve`: running the IOC
+
+```
+fastcs-bacnet serve MAPPING IP_MAPPING [--screens-dir DIR] [--ioc-name NAME] [--log-level LEVEL]
+```
+
+For example, to serve the gizmo's objects:
+
+```console
+$ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
+    --screens-dir screens
+```
+
+Option          | Default         | Meaning
+---             | ---             | ---
+`--screens-dir` | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
+`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs
+`--log-level`   | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
+
+The IOC starts a BACnet client on the machine's network interface and subscribes
+to every object. Devices are started together, but each device is only sent one
+subscription request at a time. It serves:
+
+- **one PV per object**, named in the mapping file, whose value is the object's
+  present value: a float for analog objects, a boolean for binary ones. The value
+  updates whenever the device sends a change of value;
+- **statistics PVs** under `<ioc-name>:STATS:`, for example:
+  - `ActiveSubscriptions`, `InactiveSubscriptions` and `TotalSubscriptions`;
+  - `TotalDevices`, `CountActiveDevices`, `CountInactiveDevices`, and the lists
+    `ActiveDevices` and `InactiveDevices`. A device is active if any of its
+    subscriptions is;
+  - `RunningTasks`, the number of asyncio tasks in the IOC;
+  - for each device, under `Device:<device instance>:`, `LastContact`,
+    `SecondsSinceContact`, `CountNotResponding` and `NotResponding` (which objects
+    are not sending updates, and why).
+
+It also starts an interactive shell, which is useful for debugging.
+
+### Keeping subscriptions alive
+
+Subscriptions last an hour, and are renewed before they expire. When a device
+cannot be reached, the rest of its subscriptions wait until it is heard from again,
+rather than each timing out. When a device sends an I-Am, as it does when it
+restarts, its subscriptions are renewed, so a restarted device starts sending
+updates again without restarting the IOC. The log shows
+`Handling I-Am from device <ip>:47808` when that happens; run with
+`--log-level DEBUG` to see every I-Am received.
+
+Change of value notifications are not acknowledged, so a device that has gone
+quiet does not make its subscriptions inactive until the next renewal fails. Use
+the `SecondsSinceContact` PV to see how long it is since a device was last heard
+from. A device whose values have not changed is also quiet, so this alone does not
+show the device is down.
+
+### PV names
+
+FastCS builds the IOC and its screens from the parts of each PV name between
+colons, and cannot serve every name as it is. A part that is not made of
+capitalised words (for example `02`, `1F1` or `DAY-OUT`), or a name that is also
+the start of another PV name (`A:B` alongside `A:B:C`), is served under a
+generated name made from the object's type and instance, such as
+`SV-BM-CH1-01:AI7484`. The name in the mapping file is then served as an **alias**
+of that PV, so both names work; the screens show the generated name.
+
+`generate` and `serve` both check that every name can be served this way.
+
+### Network access
+
+The IOC needs:
+
+- to reach every device on UDP port 47808, and receive their replies and
+  notifications on the same port;
+- to serve Channel Access to its clients. To try it on a machine where another IOC
+  already serves the same PV names, set `EPICS_CAS_INTF_ADDR_LIST=127.0.0.1` so
+  its PVs are only seen on that machine.
+
+## Running in a container
+
+Each release is published as a container image whose entry point is
+`fastcs-bacnet`:
+
+```console
+$ docker run --rm --network host \
+    -v $PWD:/data \
+    ghcr.io/diamondlightsource/fastcs-bacnet:<version> \
+    serve /data/gizmo_mapping.csv /data/device_ip_mapping.csv --screens-dir /data/screens
+```
+
+In Kubernetes it runs from the `bms-services` repository's `bms-ioc` service, with
+the mapping file and Device to IP mapping file in the service's `config/`
+directory and the screens written to `/epics/opi`, where the `bms-epics-opis`
+service serves them to Phoebus over HTTP. A `config/` directory becomes a
+Kubernetes ConfigMap, which is limited to 1 MiB, so the full BMS mapping file has to
+be supplied on a persistent volume instead.
+
+## Creating the first files from the BMS XML export
+
+`bms-xml-convert` makes an EDE file and a Device to IP mapping file from the BMS's
+XML export (such as `dls-last-saved.xml`), for starting a mapping file from the
+whole BMS:
+
+```console
+$ bms-xml-convert dls-last-saved.xml --ede full_EDE.xlsx --ip-mapping ip_map.csv
+$ fastcs-bacnet generate BMS-EPICS.xlsx ip_map.csv full_EDE.xlsx src/dls_bms/tests/
+```
+
+## Development
+
+The repository includes `dls_bms` as a git submodule, so clone it with:
+
+```console
+$ git clone --recurse-submodules https://github.com/DiamondLightSource/fastcs-bacnet.git
+```
+
+or, in an existing clone, run `git submodule update --init`.
+
+Then, with [uv](https://docs.astral.sh/uv/):
+
+```console
+$ uv sync              # create the virtual environment
+$ uv run tox -p        # run pre-commit, pyright and the tests
+$ uv run pytest        # or just the tests
+```
+
+The repository also has a VS Code dev container in `.devcontainer/`.
+
+The tests run dummy BACnet devices on the local machine, so they need no BMS
+network. A few tests in `tests/test_bacnet.py` need a network interface with an
+IPv4 address, and fail without one.
+
+Releases are made by pushing a git tag, which builds and publishes the container
+image.
