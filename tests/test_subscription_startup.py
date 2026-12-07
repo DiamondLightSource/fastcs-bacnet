@@ -6,10 +6,18 @@
 import asyncio
 import time
 from collections.abc import Callable, Iterator
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from bacpypes3.apdu import AbortPDU, AbortReason, RejectPDU, RejectReason
+from bacpypes3.apdu import (
+    AbortPDU,
+    AbortReason,
+    IAmRequest,
+    RejectPDU,
+    RejectReason,
+)
+from bacpypes3.pdu import Address
 
 from fastcs_bacnet.core.BAC0 import device_subscription
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
@@ -81,9 +89,6 @@ class ScriptedStarts:
 
 @pytest.fixture
 def scripted_starts() -> Iterator[ScriptedStarts]:
-    async def no_listening(self: DeviceSubscription) -> None:
-        pass
-
     starts = ScriptedStarts()
     with (
         patch.object(
@@ -91,7 +96,6 @@ def scripted_starts() -> Iterator[ScriptedStarts]:
             "_make_new_subscription_object",
             lambda subscription: starts(subscription),
         ),
-        patch.object(DeviceSubscription, "_listen_for_iam", no_listening),
     ):
         yield starts
 
@@ -100,8 +104,10 @@ def make_client(
     starts: ScriptedStarts, behaviours: dict[SubscriptionID, str]
 ) -> BacnetClient:
     starts.behaviours.update(behaviours)
+    bac0 = MagicMock()
+    bac0.this_application.app = FakeApp()
     return BacnetClient(
-        MagicMock(),
+        bac0,
         initial_subscriptions=list(behaviours),
         initial_update_timeout=TIMEOUT,
     )
@@ -112,6 +118,25 @@ def statuses(client: BacnetClient) -> dict[SubscriptionID, SubscriptionStatus]:
         subscription_id: client.get_subscription(subscription_id).get_status()
         for subscription_id in client.get_subscription_ids()
     }
+
+
+async def test_two_devices_at_one_address_are_an_error(scripted_starts):
+    """Only one device can be reached at an address, which the Device to IP
+    mapping file checks"""
+    other_device = IPv4SocketAddress(DEVICE_A.ip_address, DEVICE_A.port, 99)
+
+    with pytest.raises(
+        ValueError,
+        match=rf"Devices {DEVICE_A.device_instance} and 99 are both at address "
+        rf"{DEVICE_A}",
+    ):
+        make_client(
+            scripted_starts,
+            {
+                subscription_id(DEVICE_A, 0): RESPONDS,
+                subscription_id(other_device, 0): RESPONDS,
+            },
+        )
 
 
 async def test_responsive_subscriptions_become_active(scripted_starts):
@@ -542,83 +567,139 @@ async def test_retries_continue_after_an_error(
     assert "RuntimeError: unexpected" in loguru_caplog.text
 
 
-# Listening for I-Ams from a device
+# Hearing I-Ams from devices
 
 
-class FakeWhoIsFuture:
-    """Stands in for BACpypes3's WhoIsFuture, following a script of what each one
-    does: raise an error, deliver an I-Am, or wait (once the script ends) until
-    deliver_iam is called"""
+class FakeApp:
+    """Stands in for the BACpypes3 application, recording the I-Ams its own
+    processing is given"""
 
-    script: list[str] = []
-    waiting: list[asyncio.Future] = []
+    def __init__(self) -> None:
+        self.processed: list[IAmRequest] = []
 
-    def __init__(self, *_):
-        step = self.script.pop(0) if self.script else "wait"
-        if step == "error":
-            raise RuntimeError("listening failed")
-        self.future = asyncio.get_running_loop().create_future()
-        if step == "iam":
-            self.future.set_result([object()])
-        else:
-            self.waiting.append(self.future)
-
-    @classmethod
-    def deliver_iam(cls):
-        """Deliver an I-Am to the listeners waiting for one"""
-        for future in cls.waiting:
-            if not future.done():
-                future.set_result([object()])
-        cls.waiting.clear()
+    async def do_IAmRequest(self, apdu: IAmRequest) -> None:  # noqa: N802
+        self.processed.append(apdu)
 
 
-@pytest.fixture
-def listening_starts(monkeypatch) -> Iterator[ScriptedStarts]:
-    """Like scripted_starts, but with the I-Am listener running on FakeWhoIsFuture"""
-    starts = ScriptedStarts()
-    monkeypatch.setattr(device_subscription, "WhoIsFuture", FakeWhoIsFuture)
-    monkeypatch.setattr(FakeWhoIsFuture, "script", [])
-    monkeypatch.setattr(FakeWhoIsFuture, "waiting", [])
-    with patch.object(
-        ObjectSubscription,
-        "_make_new_subscription_object",
-        lambda subscription: starts(subscription),
-    ):
-        yield starts
+def make_iam(
+    device: IPv4SocketAddress, device_instance: int | None = None
+) -> IAmRequest:
+    """An I-Am from a device, giving its own device instance unless another is
+    given"""
+    if device_instance is None:
+        device_instance = device.device_instance
+    # BACpypes3 makes its types with a metaclass pyright does not follow
+    apdu = cast(
+        IAmRequest,
+        IAmRequest(
+            iAmDeviceIdentifier=("device", device_instance),
+            maxAPDULengthAccepted=1024,
+            segmentationSupported="noSegmentation",
+            vendorID=999,
+        ),
+    )
+    apdu.pduSource = Address(str(device))
+    return apdu
 
 
-async def test_iam_listening_task_is_kept(listening_starts, retry_intervals):
-    client = make_client(listening_starts, {subscription_id(DEVICE_A, 0): RESPONDS})
+async def deliver_iam(
+    client: BacnetClient,
+    device: IPv4SocketAddress = DEVICE_A,
+    device_instance: int | None = None,
+) -> IAmRequest:
+    """An I-Am arriving at the application, as BACpypes3 hands it on"""
+    apdu = make_iam(device, device_instance)
+    await fake_app(client).do_IAmRequest(apdu)
+    return apdu
+
+
+def fake_app(client: BacnetClient) -> FakeApp:
+    """The FakeApp make_client gave the client"""
+    return cast(FakeApp, client._bacnet_client.this_application.app)
+
+
+async def test_iams_are_still_processed_by_bacpypes3(scripted_starts):
+    """BACpypes3's own processing of I-Ams, e.g. for Who-Is requests, still runs,
+    including for devices not served here"""
+    client = make_client(scripted_starts, {subscription_id(DEVICE_A, 0): RESPONDS})
+    unknown = IPv4SocketAddress("10.0.0.9", 47808, 9)
+
+    known_iam = await deliver_iam(client)
+    unknown_iam = await deliver_iam(client, unknown)
+
+    assert fake_app(client).processed == [
+        known_iam,
+        unknown_iam,
+    ]
+
+
+async def test_iam_is_contact_from_the_device(scripted_starts):
+    client = make_client(
+        scripted_starts,
+        {subscription_id(DEVICE_A, 0): SILENT, subscription_id(DEVICE_B, 0): SILENT},
+    )
+    device_a, device_b = client.get_devices()
+
+    await deliver_iam(client, DEVICE_A)
+
+    last_contact = device_a.get_last_contact()
+    assert last_contact is not None
+    assert time.time() - last_contact < 5
+    # Only the device that sent it
+    assert device_b.get_last_contact() is None
+
+
+async def test_iam_with_the_wrong_device_instance_is_reported(
+    scripted_starts, loguru_caplog
+):
+    """The IP mapping file may give the wrong device instance for an address.
+    Subscriptions are sent to the address, so it is still the device's I-Am."""
+    client = make_client(scripted_starts, {subscription_id(DEVICE_A, 0): SILENT})
     (device,) = client.get_devices()
 
-    # A reference is kept, so the task is not garbage collected while it runs
-    task = getattr(device, "_iam_task", None)
-    assert isinstance(task, asyncio.Task)
-    await client.start_subscriptions()
-    assert not task.done()
+    await deliver_iam(client, DEVICE_A, device_instance=77)
+
+    assert (
+        f"I-Am from {DEVICE_A.ip_address}:{DEVICE_A.port} is from device 77, but "
+        f"device {DEVICE_A.device_instance} is expected at that address"
+        in loguru_caplog.text
+    )
+    assert device.get_last_contact() is not None
 
 
-async def test_iam_listening_continues_after_an_error(
-    listening_starts, monkeypatch, loguru_caplog
+async def test_error_handling_an_iam_does_not_stop_its_processing(
+    scripted_starts, monkeypatch, loguru_caplog
 ):
-    monkeypatch.setattr(device_subscription, "RETRY_INTERVAL", 0.1, raising=False)
+    client = make_client(scripted_starts, {subscription_id(DEVICE_A, 0): RESPONDS})
+
+    def fails(self, device_instance: int):
+        raise RuntimeError("handling failed")
+
+    monkeypatch.setattr(DeviceSubscription, "iam_received", fails, raising=False)
+
+    apdu = await deliver_iam(client)
+
+    assert fake_app(client).processed == [apdu]
+    assert "RuntimeError: handling failed" in loguru_caplog.text
+
+
+async def test_iam_restarts_inactive_subscriptions(scripted_starts, monkeypatch):
     # Long, so the retry task does not restart the subscription: only an I-Am can
     monkeypatch.setattr(
         device_subscription, "REFUSED_RETRY_INTERVAL", 3600, raising=False
     )
-    # Listening fails once, then the device sends an I-Am
-    FakeWhoIsFuture.script = ["error", "iam"]
     unreachable = subscription_id(DEVICE_A, 0)
-    client = make_client(listening_starts, {unreachable: NO_RESPONSE})
+    client = make_client(scripted_starts, {unreachable: NO_RESPONSE})
     await client.start_subscriptions()
     assert statuses(client)[unreachable] == SubscriptionStatus.INACTIVE
 
     # The device has come back, and its I-Am restarts the subscription
-    listening_starts.behaviours[unreachable] = RESPONDS
+    scripted_starts.behaviours[unreachable] = RESPONDS
+    await deliver_iam(client)
+
     await wait_until(
         lambda: statuses(client)[unreachable] == SubscriptionStatus.ACTIVE, 2
     )
-    assert "RuntimeError: listening failed" in loguru_caplog.text
 
 
 class Renewals:
@@ -647,50 +728,59 @@ def renewals(monkeypatch) -> Renewals:
     return renewals
 
 
-async def test_iam_renews_active_subscriptions(listening_starts, renewals: Renewals):
+async def test_iam_renews_active_subscriptions(
+    scripted_starts, renewals: Renewals, loguru_caplog
+):
     """A device that restarts loses its subscriptions without them failing here,
     so its I-Am renews the active ones, which makes them again"""
     active = [subscription_id(DEVICE_A, i) for i in range(3)]
     unreachable = subscription_id(DEVICE_A, 3)
     behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
-    client = make_client(listening_starts, behaviours)
+    client = make_client(scripted_starts, behaviours)
     await client.start_subscriptions()
     # Let the retry on hearing from the device during startup pass
     await asyncio.sleep(0.1)
-    starts = listening_starts.started.count(unreachable)
+    starts = scripted_starts.started.count(unreachable)
 
-    FakeWhoIsFuture.deliver_iam()
+    await deliver_iam(client)
 
     # Active subscriptions are renewed one at a time, then inactive ones started
     await wait_until(
-        lambda: listening_starts.started.count(unreachable) == starts + 1, 1
+        lambda: scripted_starts.started.count(unreachable) == starts + 1, 1
     )
     assert renewals.renewed == active
+    # Logged at the default level, as it is how a restarted device is recovered,
+    # and is at most once per IAM_INTERVAL
+    assert [
+        record.levelname
+        for record in loguru_caplog.records
+        if record.getMessage() == f"Handling I-Am from device {DEVICE_A}"
+    ] == ["INFO"]
 
 
 async def test_iam_renewal_stops_if_the_device_does_not_respond(
-    listening_starts, renewals: Renewals
+    scripted_starts, renewals: Renewals
 ):
     active = [subscription_id(DEVICE_A, i) for i in range(3)]
     unreachable = subscription_id(DEVICE_A, 3)
     behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
-    client = make_client(listening_starts, behaviours)
+    client = make_client(scripted_starts, behaviours)
     await client.start_subscriptions()
     await asyncio.sleep(0.1)
-    starts = listening_starts.started.count(unreachable)
+    starts = scripted_starts.started.count(unreachable)
     renewals.no_response.add(active[1])
 
-    FakeWhoIsFuture.deliver_iam()
+    await deliver_iam(client)
 
     # The rest wait for the next I-Am, rather than each waiting for a timeout
     await wait_until(lambda: len(renewals.renewed) == 2, 1)
     await asyncio.sleep(0.2)
     assert renewals.renewed == active[:2]
-    assert listening_starts.started.count(unreachable) == starts
+    assert scripted_starts.started.count(unreachable) == starts
 
 
 async def test_iams_handled_at_most_once_per_interval(
-    listening_starts, renewals: Renewals, monkeypatch
+    scripted_starts, renewals: Renewals, monkeypatch
 ):
     """Other clients' Who-Is requests make a device send I-Ams too, so they must
     not each renew every subscription. One arriving too soon is not lost, as it
@@ -698,11 +788,11 @@ async def test_iams_handled_at_most_once_per_interval(
     interval = 0.5
     monkeypatch.setattr(device_subscription, "IAM_INTERVAL", interval, raising=False)
     active = subscription_id(DEVICE_A, 0)
-    client = make_client(listening_starts, {active: RESPONDS})
+    client = make_client(scripted_starts, {active: RESPONDS})
     await client.start_subscriptions()
 
     for _ in range(3):
-        FakeWhoIsFuture.deliver_iam()
+        await deliver_iam(client)
         await asyncio.sleep(0.05)
 
     # The first is handled at once, the others together once the interval passes

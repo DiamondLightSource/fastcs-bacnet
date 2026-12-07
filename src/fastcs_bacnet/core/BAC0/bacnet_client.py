@@ -1,7 +1,10 @@
 import asyncio
 import time
+from typing import cast
 
 from BAC0 import lite
+from bacpypes3.apdu import IAmRequest
+from bacpypes3.pdu import Address
 from fastcs.logging import logger
 
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallback
@@ -23,7 +26,8 @@ class BacnetClient:
     Does NOT handle them
     """
 
-    _devices: dict[IPv4SocketAddress, DeviceSubscription]
+    # By the BACpypes3 address of each device, which its I-Ams come from
+    _devices: dict[Address, DeviceSubscription]
 
     def __init__(
         self,
@@ -50,6 +54,7 @@ class BacnetClient:
         self._bacnet_client = bacnet_client
 
         self._devices = {}
+        self._hook_iam_processing()
 
         if initial_subscriptions is not None:
             for subscription_id in initial_subscriptions:
@@ -69,18 +74,65 @@ class BacnetClient:
             If None no callback function will be used
         """
 
-        if subscription_id.socket_address not in self._devices:
-            self._devices[subscription_id.socket_address] = DeviceSubscription(
+        socket_address = subscription_id.socket_address
+        address = _address(socket_address)
+        device = self._devices.get(address)
+        if device is None:
+            device = DeviceSubscription(
                 self._bacnet_client,
-                subscription_id.socket_address,
+                socket_address,
                 initial_update_timeout=self._initial_update_timeout,
             )
+            self._devices[address] = device
+        elif device.get_device_instance() != socket_address.device_instance:
+            raise ValueError(
+                f"Devices {device.get_device_instance()} and "
+                f"{socket_address.device_instance} are both at address "
+                f"{socket_address}, but only one device can be reached there"
+            )
 
-        self._devices[subscription_id.socket_address].add_subscription(
+        device.add_subscription(
             subscription_id.object_id,
             self._subscription_lifetime,
             callback=callback,
         )
+
+    def _hook_iam_processing(self):
+        """
+        Passes each I-Am the application receives to the device it is from,
+        before BACpypes3 processes it as usual
+
+        BACpypes3 hands each I-Am to the application's do_IAmRequest, which is
+        meant to be overridden in a subclass. BAC0 makes the application, so it
+        is replaced on that one object instead.
+        """
+        app = self._bacnet_client.this_application.app
+        process_iam = app.do_IAmRequest
+
+        async def do_IAmRequest(apdu: IAmRequest) -> None:  # noqa: N802
+            # An error here must not stop BACpypes3 processing the I-Am
+            try:
+                self._iam_received(apdu)
+            except Exception:
+                logger.exception(f"Exception handling I-Am from {apdu.pduSource}")
+            await process_iam(apdu)
+
+        app.do_IAmRequest = do_IAmRequest
+
+    def _iam_received(self, apdu: IAmRequest):
+        """Passes an I-Am to the device it is from, if it is one served here"""
+        source = apdu.pduSource
+        if source is None or apdu.iAmDeviceIdentifier is None:
+            return
+        device = self._devices.get(source)
+        # I-Ams from other devices, e.g. answering other clients' Who-Is
+        # requests, are left to BACpypes3
+        if device is None:
+            return
+        # An ObjectIdentifier is a tuple of object type and instance, but
+        # BACpypes3 makes its types with a metaclass pyright does not follow
+        _, device_instance = cast(tuple[object, int], apdu.iAmDeviceIdentifier)
+        device.iam_received(device_instance)
 
     async def start_subscriptions(self):
         """
@@ -107,7 +159,7 @@ class BacnetClient:
         )
 
     def get_subscription(self, subscription_id: SubscriptionID) -> ObjectSubscription:
-        return self._devices[subscription_id.socket_address].get_subscription(
+        return self._devices[_address(subscription_id.socket_address)].get_subscription(
             subscription_id.object_id
         )
 
@@ -120,3 +172,8 @@ class BacnetClient:
 
     def get_devices(self) -> list[DeviceSubscription]:
         return list(self._devices.values())
+
+
+def _address(socket_address: IPv4SocketAddress) -> Address:
+    """The BACpypes3 address of a device, as its I-Ams give it"""
+    return Address(str(socket_address))

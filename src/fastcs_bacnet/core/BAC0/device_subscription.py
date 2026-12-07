@@ -4,8 +4,6 @@ import time
 from collections.abc import Awaitable, Callable
 
 from BAC0 import lite
-from bacpypes3.pdu import Address
-from bacpypes3.service.device import WhoIsFuture
 from fastcs.logging import logger
 
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallback
@@ -56,7 +54,6 @@ class DeviceSubscription:
     # Set when an I-Am arrives from the device, until it is handled
     _iam_received: asyncio.Event
     _retry_task: asyncio.Task
-    _iam_task: asyncio.Task
     _iam_handling_task: asyncio.Task
     # When (time.time()) this object was made, and when the device was last
     # heard from (a CoV update or an I-Am), if it has been
@@ -70,8 +67,8 @@ class DeviceSubscription:
         initial_update_timeout: float = 30.0,
     ):
         """
-        Initialises variables and starts the I-Am listening and handling, and
-        retry processes
+        Initialises variables and starts the I-Am handling and retry processes.
+        BacnetClient passes on the device's I-Ams, see iam_received.
 
         bacnet_client: BAC0 device object for listening to Bacnet network
         socket_address: Address of the device this object represents
@@ -91,7 +88,6 @@ class DeviceSubscription:
         self._created = time.time()
 
         # References are kept to the tasks, so they are not garbage collected
-        self._iam_task = asyncio.create_task(self._listen_for_iam())
         self._iam_handling_task = asyncio.create_task(self._handle_iams())
         self._retry_task = asyncio.create_task(self._retry_inactive_subscriptions())
 
@@ -158,26 +154,24 @@ class DeviceSubscription:
             for subscription in self._object_subscriptions.values()
         }
 
-    async def _listen_for_iam(self):
+    def iam_received(self, device_instance: int):
         """
-        Indefinitely listens for an I-Am message from the device this object represents
+        Called for each I-Am from the device's address, which is left for
+        _handle_iams, so it does not hold up BACpypes3's processing of it
 
-        Each one is left for _handle_iams, so listening carries on while it is
-        handled. An error is logged, and listening starts again after
-        RETRY_INTERVAL.
+        device_instance: The device instance the I-Am gives, reported if it is
+            not the one expected at the address. Subscriptions are sent to the
+            address, so the I-Am is handled either way.
         """
-        while True:
-            try:
-                await self._wait_for_iam()
-
-                logger.debug(f"Received I-Am from device {self._socket_address}")
-                self._last_contact = time.time()
-                self._iam_received.set()
-            except Exception:
-                logger.exception(
-                    f"Exception listening for I-Am from {self._socket_address}"
-                )
-                await asyncio.sleep(RETRY_INTERVAL)
+        if device_instance != self._socket_address.device_instance:
+            logger.warning(
+                f"I-Am from {self._socket_address} is from device "
+                f"{device_instance}, but device "
+                f"{self._socket_address.device_instance} is expected at that address"
+            )
+        logger.debug(f"Received I-Am from device {self._socket_address}")
+        self._last_contact = time.time()
+        self._iam_received.set()
 
     async def _handle_iams(self):
         """
@@ -193,7 +187,7 @@ class DeviceSubscription:
             self._iam_received.clear()
             # An error in handling one I-Am must not stop later ones being handled
             try:
-                logger.debug(f"Handling I-Am from device {self._socket_address}")
+                logger.info(f"Handling I-Am from device {self._socket_address}")
                 # One pass after the other, with no retry between them
                 async with self._start_lock:
                     if await self._for_each_subscription(
@@ -206,30 +200,6 @@ class DeviceSubscription:
             except Exception:
                 logger.exception(f"Exception handling I-Am from {self._socket_address}")
             await asyncio.sleep(IAM_INTERVAL)
-
-    async def _wait_for_iam(self):
-        """Waits until an I-Am is received from the device"""
-        app = self._bacnet_client.this_application.app
-
-        # This looks stupid but its exactly how they do it in BACpypes3
-        # https://github.com/JoelBender/BACpypes3/blob/main/bacpypes3/service/device.py#L184
-        if not hasattr(app, "_who_is_futures"):
-            app._who_is_futures = []  # noqa: SLF001
-
-        device_found = []
-        while len(device_found) == 0:
-            who_is_future = WhoIsFuture(
-                app, Address(str(self._socket_address)), None, None, 3600
-            )
-            # In future handling code app needs to remove future from the list
-            # An exception will be raised if we don't add it
-            app._who_is_futures.append(who_is_future)  # noqa: SLF001
-
-            # This will wait until it hears an I-Am from the given IP address
-            # OR until it times out (hardcoded to an hour right now)
-            # returns a list of I-Ams that match the IP
-            # empty list means nothing was returned
-            device_found = await who_is_future.future
 
     async def start_subscriptions(self):
         await self._start_subscriptions_from_state(SubscriptionStatus.NOT_STARTED)

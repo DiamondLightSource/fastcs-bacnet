@@ -67,6 +67,11 @@ def test_parse_ip_mapping_file_tolerates_formatting(tmp_path: Path):
     [
         ("device,address\n1,10.0.0.1\n", r"missing column\(s\) \['ip'\]"),
         ("device,ip\n1,10.0.0.1\n1,10.0.0.2\n", "line 3: duplicate Device ID 1"),
+        # Only one device can be reached at an IP address
+        (
+            "device,ip\n1,10.0.0.1\n2,10.0.0.2\n3,10.0.0.1\n",
+            "line 4: IP 10.0.0.1 of device 3 is already the IP of device 1",
+        ),
         ("device,ip\nabc,10.0.0.1\n", "line 2: invalid Device ID 'abc'"),
         ("device,ip\n1,10.0.0.1011\n", "line 2: invalid IPv4 address '10.0.0.1011'"),
         ("device,ip\n1,\n", "line 2: invalid IPv4 address ''"),
