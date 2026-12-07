@@ -14,7 +14,7 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Sequence
 from pathlib import Path
 
-from fastcs.logging import configure_logging, logger
+from fastcs.logging import LogLevel, configure_logging, logger
 
 from fastcs_bacnet.core.archiver import write_archiver_group
 from fastcs_bacnet.core.ede_parser import parse_ede
@@ -39,8 +39,6 @@ __all__ = ["main"]
 
 
 def main(args: Sequence[str] | None = None) -> None:
-    configure_logging()
-
     parser = ArgumentParser(
         description="Serve BACnet objects from the BMS as EPICS PVs with FastCS"
     )
@@ -107,6 +105,7 @@ def main(args: Sequence[str] | None = None) -> None:
     )
 
     arguments = parser.parse_args(args)
+    configure_logging(arguments.log_level)
 
     # Fail before reading anything if the mapping file's format is unknown
     try:
@@ -121,7 +120,8 @@ def main(args: Sequence[str] | None = None) -> None:
 
 
 def _add_data_arguments(parser: ArgumentParser) -> None:
-    """Add the arguments for the files of data the IOC is served from"""
+    """Add the arguments for the files of data the IOC is served from, and the
+    log level"""
     parser.add_argument(
         "mapping",
         type=Path,
@@ -132,6 +132,15 @@ def _add_data_arguments(parser: ArgumentParser) -> None:
         "ip_mapping",
         type=str,
         help="Filepath to the Device to IP mapping file, which must list every device",
+    )
+    parser.add_argument(
+        "--log-level",
+        type=lambda level: LogLevel(level.upper()),
+        choices=list(LogLevel),
+        default=LogLevel.INFO,
+        metavar="LEVEL",
+        help=f"Log messages at this level and above: one of "
+        f"{', '.join(LogLevel)} (default: %(default)s)",
     )
 
 

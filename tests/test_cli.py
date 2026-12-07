@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas
 import pytest
+from fastcs.logging import LogLevel
 
 from fastcs_bacnet import __version__
 from fastcs_bacnet.__main__ import main
@@ -280,6 +281,32 @@ def test_serve_options(tmp_path: Path):
         "screens_dir": tmp_path,
         "ioc_name": "SV-BM-SERV-03",
     }
+
+
+@pytest.mark.parametrize(
+    "args, level",
+    [
+        ([], LogLevel.INFO),
+        (["--log-level", "DEBUG"], LogLevel.DEBUG),
+        (["--log-level", "warning"], LogLevel.WARNING),
+    ],
+)
+def test_log_level(tmp_path: Path, args: list[str], level: LogLevel):
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+
+    with patch("fastcs_bacnet.__main__.configure_logging") as configure_logging:
+        serve(path, write_ip_mapping(tmp_path, OTHER_DEVICE), *args)
+
+    configure_logging.assert_called_once_with(level)
+
+
+def test_log_level_must_be_known(capsys):
+    with pytest.raises(SystemExit):
+        main(["serve", "mapping.csv", "ip_map.csv", "--log-level", "LOUD"])
+
+    assert "--log-level" in capsys.readouterr().err
 
 
 def test_serve_rejects_devices_without_an_ip_address(tmp_path: Path):

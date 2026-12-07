@@ -19,10 +19,13 @@ def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
     file_path: Path to a CSV file with "device" and "ip" columns
 
     Raises IpMappingError if the file is missing a column, has an invalid
-    Device ID or IP address, or lists the same Device ID more than once.
+    Device ID or IP address, or lists the same Device ID or IP address more
+    than once, as only one device can be reached at an IP address.
     """
 
     result: dict[int, IPv4SocketAddress] = {}
+    # The device each IP address is given to
+    devices_by_ip: dict[str, int] = {}
     # utf-8-sig removes the byte-order mark that Excel adds to UTF-8 CSV exports
     with open(file_path, encoding="utf-8-sig", newline="") as csvfile:
         reader = csv.DictReader(csvfile, skipinitialspace=True)
@@ -64,6 +67,13 @@ def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
                     f"mapped to IP {result[device].ip_address}"
                 )
 
+            if ip in devices_by_ip:
+                raise IpMappingError(
+                    f"{location}: IP {ip} of device {device} is already the IP of "
+                    f"device {devices_by_ip[ip]}"
+                )
+
+            devices_by_ip[ip] = device
             result[device] = IPv4SocketAddress(ip, BACNET_PORT, device)
 
     return result
