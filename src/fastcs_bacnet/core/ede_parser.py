@@ -3,14 +3,15 @@ import re
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pandas
 from dls_bms.bms import (
+    checkFile,
     checkPvNameLength,
     createPvName,
     getBMSConfig,
-    getIniFile,
 )
 
 from fastcs_bacnet.core.BAC0.subscription_id import (
@@ -27,6 +28,11 @@ from fastcs_bacnet.core.pv_mapping import (
     object_type_as_string,
 )
 from fastcs_bacnet.core.served_names import plan_served_names
+
+# The BMS config file new PV names are made from: a link to the one in the
+# dls_bms git submodule, packaged with fastcs_bacnet. To change it, move the
+# submodule to a commit with the new version.
+BMS_INI_FILE = Path(__file__).parent.parent / "data" / "bms.ini"
 
 EDE_SHEET_NAME = "EDE"
 
@@ -274,20 +280,17 @@ def read_ede(file_path: str) -> list[EdeObject]:
 
 def parse_ede(
     file_path: str,
-    config_dir: str,
     ip_mapping: Mapping[int, IPv4SocketAddress],
     existing: Sequence[PvMappingEntry] = (),
 ) -> list[PvMappingEntry]:
     """
     Creates a PvMappingEntry for each new object in an EDE file, naming its PV
-    according to the config file
+    from BMS_INI_FILE
 
     IFM's EDE files list only new objects, so they are added to the objects
     already in the mapping file, and must not be any of them.
 
     file_path: Path to the EDE file as a string, see read_ede for its format
-    config_dir: Path to the directory containing the bms config file as a string
-        The file will be named bms.ini
     ip_mapping: Dictionary mapping a Device ID to its IPv4 address. Every device
         in the EDE file must be present.
     existing: The objects already in the mapping file (see read_pv_mapping). A
@@ -323,7 +326,8 @@ def parse_ede(
         entry.subscription_id.socket_address.device_instance: entry.device_description
         for entry in existing
     }
-    config_file = getBMSConfig(getIniFile(config_dir))
+    checkFile(str(BMS_INI_FILE), type="INI file")
+    config_file = getBMSConfig(str(BMS_INI_FILE))
     entries: list[PvMappingEntry] = []
     pv_name_rows: list[tuple[Hashable, int]] = []
     for ede_object in ede_objects:

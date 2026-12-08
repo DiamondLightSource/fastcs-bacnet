@@ -56,12 +56,17 @@ name = "Oli Jones"
 # Minimum uv to fix eMudhra CA cert incident (see discuss.python.org/t/109576)
 required-version = ">=0.13.5"
 
+[tool.setuptools.package-dir]
+"" = "src"
+# The dls_bms package is inside the repository of the dls_bms git submodule
+dls_bms = "src/dls_bms/dls_bms"
+
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "src/dls_bms"]
+include = ["fastcs_bacnet*", "dls_bms"]
 
 [tool.setuptools.package-data]
-dls_bms = ["tests/bms.ini"]
-fastcs_bacnet = ["data/examples/*"]
+fastcs_bacnet = ["data/bms.ini", "data/examples/*"]
 
 
 [tool.setuptools_scm]

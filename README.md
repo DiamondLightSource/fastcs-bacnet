@@ -33,9 +33,8 @@ The system runs in two phases, as two subcommands of `fastcs-bacnet`:
    the Device to IP mapping file alone.
 
 ```
-  EDE file from IFM ─┐
-  bms.ini ───────────┼──▶ fastcs-bacnet generate ──▶ mapping file ──┐
-  Device to IP map ──┘          (by hand)          (+ BMS.grp)      │
+  EDE file from IFM ─┬──▶ fastcs-bacnet generate ──▶ mapping file ──┐
+  Device to IP map ──┘     (by hand, with bms.ini)   (+ BMS.grp)    │
                                                                     ▼
                          Device to IP map ──▶ fastcs-bacnet serve ──▶ PVs + screens
                                                   (Kubernetes)
@@ -85,11 +84,13 @@ are reached on the standard BACnet port, 47808.
 [`src/fastcs_bacnet/data/examples/device_ip_mapping.csv`](src/fastcs_bacnet/data/examples/device_ip_mapping.csv)
 is an example.
 
-### `bms.ini` (input to `generate`)
+### `bms.ini` (built into `generate`)
 
 The BMS configuration file that `dls_bms` (the `src/dls_bms` git submodule) uses to
-make a DLS-style PV name from each object's BACnet name and device. `generate` is
-given the directory that holds it, such as `src/dls_bms/tests/`.
+make a DLS-style PV name from each object's BACnet name and device. `generate`
+always uses the copy in the submodule, `src/dls_bms/tests/bms.ini`, which is
+installed with fastcs-bacnet. To change it, for example to add a new device, update
+the file in `dls_bms` and move the submodule to that commit.
 
 ### Mapping file (written by `generate`, input to `serve`)
 
@@ -112,7 +113,7 @@ file by hand.
 ## `generate`: adding new objects from IFM
 
 ```
-fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE CONFIG_DIR [--archiver-out PATH] [--log-level LEVEL]
+fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--log-level LEVEL]
 ```
 
 For example, to add the gizmo's objects to `gizmo_mapping.csv`:
@@ -121,7 +122,6 @@ For example, to add the gizmo's objects to `gizmo_mapping.csv`:
 $ fastcs-bacnet generate gizmo_mapping.csv \
     src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
     src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx \
-    src/dls_bms/tests/ \
     --archiver-out BMS.grp
 W Mapping file gizmo_mapping.csv does not exist, so starting a new one
 I Added 3 new object(s) to gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
@@ -258,7 +258,7 @@ whole BMS:
 
 ```console
 $ bms-xml-convert dls-last-saved.xml --ede full_EDE.xlsx --ip-mapping ip_map.csv
-$ fastcs-bacnet generate BMS-EPICS.xlsx ip_map.csv full_EDE.xlsx src/dls_bms/tests/
+$ fastcs-bacnet generate BMS-EPICS.xlsx ip_map.csv full_EDE.xlsx
 ```
 
 ## Development
