@@ -19,9 +19,8 @@ from fastcs_bacnet.bms_xml_converter import (
 from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
 from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.ip_mapping import BACNET_PORT, parse_ip_mapping_file
-from tests.test_ede_parser import BMS_CONFIG_DIR
 
-# Structure copied from dls-last-saved.xml. Device 193 is in the test bms.ini.
+# Structure copied from dls-last-saved.xml. Device 193 is in bms.ini.
 DEVICE_193 = """
 <DEVICE ADDR="193">
     <NAME>POL908_FFBD58</NAME>
@@ -243,7 +242,7 @@ def test_write_ede_layout(tmp_path: Path):
 
 
 def test_generated_files_are_read_by_fastcs_bacnet(tmp_path: Path):
-    """The generated EDE and IP mapping files load with the test bms.ini"""
+    """The generated EDE and IP mapping files load with bms.ini"""
     xml = write_xml(tmp_path, DEVICE_193)
     ede = tmp_path / "EDE.xlsx"
     ip_mapping = tmp_path / "device_ip_mapping.csv"
@@ -252,7 +251,6 @@ def test_generated_files_are_read_by_fastcs_bacnet(tmp_path: Path):
 
     entries = parse_ede(
         str(ede),
-        BMS_CONFIG_DIR,
         parse_ip_mapping_file(str(ip_mapping)),
     )
     assert [

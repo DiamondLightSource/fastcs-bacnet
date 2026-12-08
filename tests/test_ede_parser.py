@@ -29,8 +29,6 @@ from fastcs_bacnet.core.served_names import ServedNameError
 REPO_ROOT = Path(__file__).parent.parent
 EXAMPLES_DIR = REPO_ROOT / "src" / "fastcs_bacnet" / "data" / "examples"
 EDE_FILE = EXAMPLES_DIR / "gizmo_EDE.xlsx"
-# dls_bms appends "bms.ini" by string concatenation, so a trailing slash is needed
-BMS_CONFIG_DIR = f"{REPO_ROOT / 'src' / 'dls_bms' / 'tests'}/"
 EXAMPLE_DEVICE = 2098177
 
 
@@ -89,7 +87,6 @@ def test_parse_ede_uses_ip_mapping():
 
     entries = parse_ede(
         str(EDE_FILE),
-        BMS_CONFIG_DIR,
         {EXAMPLE_DEVICE: address},
     )
 
@@ -120,9 +117,7 @@ def test_parse_ede_gives_new_objects_their_device_description():
     already known is given the device's description"""
     existing = [existing_entry(0, 99, "SV-BM-EHAHU-10:GF:GIZ:TEMP")]
 
-    entries = parse_ede(
-        str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
-    )
+    entries = parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)
 
     assert sorted((entry.pv_name, entry.device_description) for entry in entries) == [
         ("SV-BM-EHAHU-10:GF:GIZ:AI6", "Gizmo"),
@@ -146,16 +141,13 @@ def test_parse_ede_rejects_objects_already_known():
         )
         + "$",
     ):
-        parse_ede(
-            str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
-        )
+        parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)
 
 
 def test_parse_ede_unmapped_device():
     with pytest.raises(IpMappingError, match=rf"\[{EXAMPLE_DEVICE}\]"):
         parse_ede(
             str(EDE_FILE),
-            BMS_CONFIG_DIR,
             {1: IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1)},
         )
 
@@ -324,7 +316,6 @@ def test_parse_ede_duplicate_pv_names(tmp_path: Path):
     ):
         parse_ede(
             path,
-            BMS_CONFIG_DIR,
             {EXAMPLE_DEVICE: address},
         )
 
@@ -341,7 +332,7 @@ def test_parse_ede_pv_name_starting_another(tmp_path: Path):
     )
     address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
 
-    entries = parse_ede(path, BMS_CONFIG_DIR, {EXAMPLE_DEVICE: address})
+    entries = parse_ede(path, {EXAMPLE_DEVICE: address})
 
     assert [entry.pv_name for entry in entries] == [
         "SV-BM-EHAHU-10:GF:GIZ:AO4",
@@ -368,6 +359,4 @@ def test_parse_ede_pv_names_that_cannot_be_served():
         )
         + "$",
     ):
-        parse_ede(
-            str(EDE_FILE), BMS_CONFIG_DIR, {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing
-        )
+        parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)

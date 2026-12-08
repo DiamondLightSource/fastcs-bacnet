@@ -54,9 +54,10 @@ def main(args: Sequence[str] | None = None) -> None:
         "generate",
         help="Add the new objects in an EDE file from IFM to the mapping file",
         description="Add the new devices and objects in an EDE file from IFM to "
-        "the mapping file, naming their PVs from the BMS config file, and report "
-        "them. Run by hand, so the new PV names can be checked before they are "
-        "served. Nothing is written if any check fails.",
+        "the mapping file, naming their PVs from the BMS config file (bms.ini in "
+        "the dls_bms submodule), and report them. Run by hand, so the new PV "
+        "names can be checked before they are served. Nothing is written if any "
+        "check fails.",
     )
     _add_data_arguments(generate_parser)
     generate_parser.add_argument(
@@ -64,12 +65,6 @@ def main(args: Sequence[str] | None = None) -> None:
         type=str,
         help="Filepath to the EDE file of new objects. None may already be in "
         "the mapping file",
-    )
-    generate_parser.add_argument(
-        "config_dir",
-        type=str,
-        help="Filepath to the directory with the bms.ini file, which new PV "
-        "names are made from",
     )
     generate_parser.add_argument(
         "--archiver-out",
@@ -155,7 +150,7 @@ def _generate(arguments: Namespace) -> None:
     else:
         logger.warning(f"Mapping file {mapping} does not exist, so starting a new one")
 
-    new = parse_ede(arguments.ede_file_path, arguments.config_dir, ip_mapping, existing)
+    new = parse_ede(arguments.ede_file_path, ip_mapping, existing)
     entries = [*existing, *new]
 
     write_pv_mapping(entries, mapping)

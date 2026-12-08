@@ -15,7 +15,7 @@ from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
 from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.ip_mapping import IpMappingError
 from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
-from tests.test_ede_parser import BMS_CONFIG_DIR, EDE_FILE, EXAMPLE_DEVICE
+from tests.test_ede_parser import EDE_FILE, EXAMPLE_DEVICE
 
 IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
 HEADINGS = (
@@ -71,7 +71,6 @@ def generate(mapping: Path, ip_mapping: Path = IP_MAPPING_FILE, *extra_args: str
                 str(mapping),
                 str(ip_mapping),
                 str(EDE_FILE),
-                BMS_CONFIG_DIR,
                 *extra_args,
             ]
         )
