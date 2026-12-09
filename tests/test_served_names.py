@@ -6,8 +6,10 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     SubscriptionID,
 )
 from fastcs_bacnet.core.served_names import (
+    IocNameClashError,
     ServedNameError,
     ServedNames,
+    check_not_under_ioc_name,
     plan_served_names,
 )
 
@@ -161,4 +163,24 @@ def test_duplicate_pv_names_are_an_error():
                 object_id("analog-input", 1): "SV-BM-X-01:02:TEMP",
                 object_id("analog-input", 2): "SV-BM-X-01:02:TEMP",
             }
+        )
+
+
+def test_pv_names_not_under_the_ioc_name_are_accepted():
+    """Only a first part equal to the IOC name clashes, not one it starts"""
+    check_not_under_ioc_name(
+        ["SV-BM-SERV-021:AI1", "SV-BM-SERV-0:AI1", "SV-BM-X-01:SV-BM-SERV-02"],
+        "SV-BM-SERV-02",
+    )
+
+
+def test_pv_names_under_the_ioc_name_are_listed():
+    with pytest.raises(
+        IocNameClashError,
+        match=r"PV names cannot be under the IOC name SV-BM-SERV-02, which is used "
+        r"for the IOC's statistics PVs: SV-BM-SERV-02:AI1; SV-BM-SERV-02:GF:BO2$",
+    ):
+        check_not_under_ioc_name(
+            ["SV-BM-SERV-02:GF:BO2", "SV-BM-X-01:AI1", "SV-BM-SERV-02:AI1"],
+            "SV-BM-SERV-02",
         )

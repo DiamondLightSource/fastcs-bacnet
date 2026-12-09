@@ -113,7 +113,7 @@ file by hand.
 ## `generate`: adding new objects from IFM
 
 ```
-fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--log-level LEVEL]
+fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--ioc-name NAME] [--log-level LEVEL]
 ```
 
 For example, to add the gizmo's objects to `gizmo_mapping.csv`:
@@ -124,6 +124,7 @@ $ fastcs-bacnet generate gizmo_mapping.csv \
     src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx \
     --archiver-out BMS.grp
 W Mapping file gizmo_mapping.csv does not exist, so starting a new one
+I Wrote Archiver group of 11 PVs to BMS.grp
 I Added 3 new object(s) to gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
 I New PV SV-BM-EHAHU-10:GF:GIZ:AI6 for device 2098177 object 0:6 (DH'GF'Giz'AI6)
 I New PV SV-BM-EHAHU-10:GF:GIZ:AO4 for device 2098177 object 1:4 (DH'GF'Giz'AO4)
@@ -142,7 +143,9 @@ message.)
 3. checks everything below, and only if every check passes, writes the mapping
    file back with the new objects added, sorted by device and object;
 4. with `--archiver-out`, also writes the EPICS Archiver group file (e.g.
-   `BMS.grp`), archiving the PV of **every** object in the mapping file;
+   `BMS.grp`), archiving the PV of **every** object in the mapping file, and
+   then some of the IOC's [statistics PVs](#serve-running-the-ioc), named after
+   `--ioc-name` (see [Archived statistics PVs](#archived-statistics-pvs) below);
 5. logs each new object and its PV name, for you to check.
 
 It stops, writing nothing, if:
@@ -152,7 +155,27 @@ It stops, writing nothing, if:
   edit the mapping file by hand;
 - a new PV name is given to more than one object, or is already in the mapping file;
 - a device in either file has no IP address in the Device to IP mapping file;
-- a PV name could not be served (see [PV names](#pv-names) below).
+- a PV name could not be served (see [PV names](#pv-names) below), or is under
+  the IOC's name, `--ioc-name`, which its statistics PVs are served under.
+
+Give `generate` the same `--ioc-name` as `serve`; both default to
+`SV-BM-SERV-02`.
+
+### Archived statistics PVs
+
+As well as each object's PV, the Archiver group file archives these statistics
+PVs, which show how many subscriptions and devices are working over time:
+
+- `<ioc-name>:STATS:` `TotalSubscriptions`, `ActiveSubscriptions`,
+  `InactiveSubscriptions`, `TotalDevices`, `CountActiveDevices`,
+  `CountInactiveDevices` and `RunningTasks`;
+- `<ioc-name>:STATS:Device:<device instance>:CountNotResponding`, for every device
+  in the mapping file.
+
+Each is archived on change (`Monitor`) with a period of 5 s, as the IOC only
+updates them every 5 s. The others are not archived, as they change every 5 s
+(`SecondsSinceContact`) or on every update from a device (`LastContact`), or
+repeat what these show (`ActiveDevices`, `InactiveDevices`, `NotResponding`).
 
 
 ## `serve`: running the IOC
@@ -171,7 +194,7 @@ $ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_i
 Option          | Default         | Meaning
 ---             | ---             | ---
 `--screens-dir` | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
-`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs
+`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
 `--log-level`   | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
 
 The IOC starts a BACnet client on the machine's network interface and subscribes

@@ -7,6 +7,7 @@ import aioca
 import numpy
 import pytest
 
+from fastcs_bacnet.core.archiver import statistics_pvs
 from fastcs_bacnet.core.BAC0.subscription_id import (
     IPv4SocketAddress,
     ObjectIdentifier,
@@ -174,6 +175,13 @@ async def test_all_object_creation_subscription(
         seconds_since_contact = await aioca.caget(f"{prefix}:SecondsSinceContact")
         assert isinstance(seconds_since_contact, float)
         assert seconds_since_contact < 30
+
+    # Every statistics PV archived is served, so the Archiver group file names
+    # them as the IOC does
+    for pv_name, _ in statistics_pvs(
+        IOC_NAME, [device.device_id for device in device_data]
+    ):
+        await aioca.caget(pv_name, timeout=5)
 
 
 async def test_pv_names_under_the_ioc_name_are_rejected():

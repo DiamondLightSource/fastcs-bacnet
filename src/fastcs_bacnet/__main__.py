@@ -32,6 +32,7 @@ from fastcs_bacnet.core.pv_mapping import (
     read_pv_mapping,
     write_pv_mapping,
 )
+from fastcs_bacnet.core.served_names import check_not_under_ioc_name
 
 from . import __version__
 
@@ -59,7 +60,7 @@ def main(args: Sequence[str] | None = None) -> None:
         "names can be checked before they are served. Nothing is written if any "
         "check fails.",
     )
-    _add_data_arguments(generate_parser)
+    _add_common_arguments(generate_parser)
     generate_parser.add_argument(
         "ede_file_path",
         type=str,
@@ -72,7 +73,7 @@ def main(args: Sequence[str] | None = None) -> None:
         default=None,
         metavar="PATH",
         help="Also write the EPICS Archiver group file (e.g. BMS.grp), archiving "
-        "every PV in the mapping file",
+        "every PV in the mapping file and the IOC's statistics PVs",
     )
 
     serve_parser = commands.add_parser(
@@ -81,21 +82,13 @@ def main(args: Sequence[str] | None = None) -> None:
         description="Run the IOC, serving every object in the mapping file as "
         "the PV named there",
     )
-    _add_data_arguments(serve_parser)
+    _add_common_arguments(serve_parser)
     serve_parser.add_argument(
         "--screens-dir",
         type=Path,
         default=DEFAULT_SCREENS_DIR,
         metavar="DIR",
         help="Write the generated Phoebus screens to this directory "
-        "(default: %(default)s)",
-    )
-    serve_parser.add_argument(
-        "--ioc-name",
-        type=str,
-        default=DEFAULT_IOC_NAME,
-        metavar="NAME",
-        help="The IOC's name, which prefixes its statistics PVs as NAME:STATS:... "
         "(default: %(default)s)",
     )
 
@@ -114,9 +107,9 @@ def main(args: Sequence[str] | None = None) -> None:
         _serve(arguments)
 
 
-def _add_data_arguments(parser: ArgumentParser) -> None:
-    """Add the arguments for the files of data the IOC is served from, and the
-    log level"""
+def _add_common_arguments(parser: ArgumentParser) -> None:
+    """Add the arguments for the files of data the IOC is served from, the IOC's
+    name and the log level, which generate and serve share"""
     parser.add_argument(
         "mapping",
         type=Path,
@@ -127,6 +120,15 @@ def _add_data_arguments(parser: ArgumentParser) -> None:
         "ip_mapping",
         type=str,
         help="Filepath to the Device to IP mapping file, which must list every device",
+    )
+    parser.add_argument(
+        "--ioc-name",
+        type=str,
+        default=DEFAULT_IOC_NAME,
+        metavar="NAME",
+        help="The IOC's name, which prefixes its statistics PVs as NAME:STATS:..., "
+        "so no PV in the mapping file may start NAME:. Give generate and serve "
+        "the same name (default: %(default)s)",
     )
     parser.add_argument(
         "--log-level",
@@ -152,12 +154,16 @@ def _generate(arguments: Namespace) -> None:
 
     new = parse_ede(arguments.ede_file_path, ip_mapping, existing)
     entries = [*existing, *new]
+    # serve would refuse to start, so stop before writing anything
+    check_not_under_ioc_name((entry.pv_name for entry in entries), arguments.ioc_name)
 
     write_pv_mapping(entries, mapping)
     if arguments.archiver_out is not None:
-        write_archiver_group(entries, arguments.archiver_out)
+        archived = write_archiver_group(
+            entries, arguments.archiver_out, arguments.ioc_name
+        )
         logger.info(
-            f"Wrote Archiver group of {len(entries)} PVs to {arguments.archiver_out}"
+            f"Wrote Archiver group of {archived} PVs to {arguments.archiver_out}"
         )
     _report_new_objects(mapping, existing, new)
 
