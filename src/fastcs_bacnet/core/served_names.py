@@ -24,6 +24,29 @@ class ServedNameError(ValueError):
     served as instead"""
 
 
+class IocNameClashError(ValueError):
+    """Raised when a PV name is under the IOC's name, which the IOC's
+    statistics PVs are served under"""
+
+
+def check_not_under_ioc_name(pv_names: Iterable[str], ioc_name: str) -> None:
+    """
+    Check that no PV name is under the IOC's name, i.e. starts "<ioc_name>:"
+
+    Raises IocNameClashError, listing the PV names that are
+    """
+    clashes = sorted(
+        pv_name for pv_name in pv_names if pv_name.split(":")[0] == ioc_name
+    )
+    if clashes:
+        unlisted = len(clashes) - MAX_ERRORS_LISTED
+        more = f"; and {unlisted} more" if unlisted > 0 else ""
+        raise IocNameClashError(
+            f"PV names cannot be under the IOC name {ioc_name}, which is used for "
+            f"the IOC's statistics PVs: {'; '.join(clashes[:MAX_ERRORS_LISTED])}" + more
+        )
+
+
 @dataclass(frozen=True)
 class ServedNames:
     """

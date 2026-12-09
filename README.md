@@ -113,7 +113,7 @@ file by hand.
 ## `generate`: adding new objects from IFM
 
 ```
-fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--log-level LEVEL]
+fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--ioc-name NAME] [--log-level LEVEL]
 ```
 
 For example, to add the gizmo's objects to `gizmo_mapping.csv`:
@@ -152,7 +152,11 @@ It stops, writing nothing, if:
   edit the mapping file by hand;
 - a new PV name is given to more than one object, or is already in the mapping file;
 - a device in either file has no IP address in the Device to IP mapping file;
-- a PV name could not be served (see [PV names](#pv-names) below).
+- a PV name could not be served (see [PV names](#pv-names) below), or is under
+  the IOC's name, `--ioc-name`, which its statistics PVs are served under.
+
+Give `generate` the same `--ioc-name` as `serve`; both default to
+`SV-BM-SERV-02`.
 
 
 ## `serve`: running the IOC
@@ -171,7 +175,7 @@ $ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_i
 Option          | Default         | Meaning
 ---             | ---             | ---
 `--screens-dir` | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
-`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs
+`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
 `--log-level`   | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
 
 The IOC starts a BACnet client on the machine's network interface and subscribes

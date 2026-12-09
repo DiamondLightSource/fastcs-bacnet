@@ -15,6 +15,7 @@ from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
 from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.ip_mapping import IpMappingError
 from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
+from fastcs_bacnet.core.served_names import IocNameClashError
 from tests.test_ede_parser import EDE_FILE, EXAMPLE_DEVICE
 
 IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
@@ -166,6 +167,31 @@ def test_generate_writes_the_archiver_group(tmp_path: Path):
         "SV-BM-CH1-01:RUN 1000 Monitor",
         *[f"{row[-1]} {1000 if row[2] >= 3 else 1} Monitor" for row in EXAMPLE_ROWS],
     ]
+
+
+def test_generate_rejects_pv_names_under_the_ioc_name(tmp_path: Path):
+    """serve would refuse to start, as the IOC's statistics PVs are under its
+    name, so nothing is written"""
+    rows = f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    path = write_mapping(tmp_path, rows)
+    group = tmp_path / "BMS.grp"
+
+    with pytest.raises(
+        IocNameClashError,
+        match="under the IOC name SV-BM-CH1-01, which is used for the IOC's "
+        "statistics PVs: SV-BM-CH1-01:FLOW$",
+    ):
+        generate(
+            path,
+            write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE),
+            "--archiver-out",
+            str(group),
+            "--ioc-name",
+            "SV-BM-CH1-01",
+        )
+
+    assert path.read_text() == HEADINGS + rows
+    assert not group.exists()
 
 
 def test_generate_rejects_objects_already_in_the_mapping_file(tmp_path: Path):

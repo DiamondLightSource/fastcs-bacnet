@@ -12,7 +12,10 @@ from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID, sort_dict
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
 from fastcs_bacnet.core.FastCS.statistics_controller import StatisticsController
-from fastcs_bacnet.core.served_names import plan_served_names
+from fastcs_bacnet.core.served_names import (
+    check_not_under_ioc_name,
+    plan_served_names,
+)
 
 DEFAULT_SCREENS_DIR = Path("./screens")
 # The IOC's name, which prefixes its statistics PVs. The existing BMS IOC is
@@ -41,16 +44,12 @@ async def fastcs_bacnet(
     generated name (see plan_served_names), which is the name the screens show.
 
     Raises ValueError, before starting anything, if the PV names cannot all be
-    served
+    served, including IocNameClashError if any is under ioc_name
     """
 
+    check_not_under_ioc_name(pv_names_dict.values(), ioc_name)
     served_names = plan_served_names(pv_names_dict)
     sorted_dict = sort_dict(served_names.names)
-    if ioc_name in sorted_dict:
-        raise ValueError(
-            f"PV names cannot be under the IOC name {ioc_name}, which is used for "
-            "the IOC's statistics PVs"
-        )
 
     if served_names.aliases:
         logger.info(
