@@ -157,6 +157,9 @@ commands = [
 [tool.ruff]
 src = ["src", "tests"]
 line-length = 88
+# The dls_bms submodule is another repository, so is never linted or formatted
+# here. ruff skips it even when given its path only with --force-exclude.
+extend-exclude = ["src/dls_bms"]
 lint.select = [
     "B",   # flake8-bugbear - https://docs.astral.sh/ruff/rules/#flake8-bugbear-b
     "C4",  # flake8-comprehensions - https://docs.astral.sh/ruff/rules/#flake8-comprehensions-c4
