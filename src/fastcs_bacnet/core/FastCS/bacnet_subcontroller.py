@@ -3,7 +3,6 @@ from typing import Any
 from bacpypes3.primitivedata import PropertyIdentifier
 from fastcs.attributes import AttrR
 from fastcs.controllers import Controller
-from fastcs.datatypes import Bool, Float
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.object_subscription import ObjectSubscription
@@ -76,13 +75,13 @@ class BacnetSubController(Controller):
     ) -> AttrR[float, AnalogAttributeIORef] | AttrR[bool, BinaryAttributeIORef]:
         if subscription_id.object_id.object_type.startswith("analog"):
             attr = AttrR(
-                Float(),
+                float,
                 io_ref=AnalogAttributeIORef(subscription_id=subscription_id),
             )
 
         elif subscription_id.object_id.object_type.startswith("binary"):
             attr = AttrR(
-                Bool(),
+                bool,
                 io_ref=BinaryAttributeIORef(subscription_id=subscription_id),
             )
 

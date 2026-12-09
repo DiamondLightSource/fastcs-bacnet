@@ -5,7 +5,6 @@ from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import pytest
-from fastcs.datatypes import Bool, Float
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.subscription_id import (
@@ -150,42 +149,42 @@ def test_sort_dict_lists_each_pv_name_that_starts_others(
         (
             "analog-output",
             (
-                Float(),
+                float,
                 AnalogAttributeIORef,
             ),
         ),
         (
             "analog-input",
             (
-                Float(),
+                float,
                 AnalogAttributeIORef,
             ),
         ),
         (
             "analog-value",
             (
-                Float(),
+                float,
                 AnalogAttributeIORef,
             ),
         ),
         (
             "binary-output",
             (
-                Bool(),
+                bool,
                 BinaryAttributeIORef,
             ),
         ),
         (
             "binary-input",
             (
-                Bool(),
+                bool,
                 BinaryAttributeIORef,
             ),
         ),
         (
             "binary-value",
             (
-                Bool(),
+                bool,
                 BinaryAttributeIORef,
             ),
         ),
@@ -208,7 +207,7 @@ def test_bacnet_subcontroller_create_attributes(
     attr = controller._create_attribute(subs_id)
 
     assert attr.access_mode == "r"
-    assert attr.datatype == attribute_expectation[0]
+    assert attr.dtype is attribute_expectation[0]
     assert attr.io_ref == attribute_expectation[1](subs_id)
 
 

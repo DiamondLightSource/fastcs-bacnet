@@ -13,7 +13,7 @@ classifiers = [
 description = "Reads bacnet data to an IOC"
 dependencies = [
     "BAC0>=v2026.07.25",
-    "fastcs[epicsca] >= 0.14.5",
+    "fastcs[epicsca] >= 0.15.0",
     "epicscorelibs",
     "pandas",
     "configobj",
