@@ -276,15 +276,11 @@ REFUSED_RETRY_INTERVAL = 1.0
 
 @pytest.fixture
 def retry_intervals(monkeypatch):
-    # raising=False, so these tests run, and fail, against code without them
-    monkeypatch.setattr(
-        device_subscription, "RETRY_INTERVAL", RETRY_INTERVAL, raising=False
-    )
+    monkeypatch.setattr(device_subscription, "RETRY_INTERVAL", RETRY_INTERVAL)
     monkeypatch.setattr(
         device_subscription,
         "REFUSED_RETRY_INTERVAL",
         REFUSED_RETRY_INTERVAL,
-        raising=False,
     )
 
 
@@ -675,7 +671,7 @@ async def test_error_handling_an_iam_does_not_stop_its_processing(
     def fails(self, device_instance: int):
         raise RuntimeError("handling failed")
 
-    monkeypatch.setattr(DeviceSubscription, "iam_received", fails, raising=False)
+    monkeypatch.setattr(DeviceSubscription, "iam_received", fails)
 
     apdu = await deliver_iam(client)
 
@@ -685,9 +681,7 @@ async def test_error_handling_an_iam_does_not_stop_its_processing(
 
 async def test_iam_restarts_inactive_subscriptions(scripted_starts, monkeypatch):
     # Long, so the retry task does not restart the subscription: only an I-Am can
-    monkeypatch.setattr(
-        device_subscription, "REFUSED_RETRY_INTERVAL", 3600, raising=False
-    )
+    monkeypatch.setattr(device_subscription, "REFUSED_RETRY_INTERVAL", 3600)
     unreachable = subscription_id(DEVICE_A, 0)
     client = make_client(scripted_starts, {unreachable: NO_RESPONSE})
     await client.start_subscriptions()
@@ -723,8 +717,7 @@ def renewals(monkeypatch) -> Renewals:
         await asyncio.sleep(0)
         return subscription_id not in renewals.no_response
 
-    # raising=False, so these tests run, and fail, against code without it
-    monkeypatch.setattr(ObjectSubscription, "renew", renew, raising=False)
+    monkeypatch.setattr(ObjectSubscription, "renew", renew)
     return renewals
 
 
@@ -786,7 +779,7 @@ async def test_iams_handled_at_most_once_per_interval(
     not each renew every subscription. One arriving too soon is not lost, as it
     may be from a restart."""
     interval = 0.5
-    monkeypatch.setattr(device_subscription, "IAM_INTERVAL", interval, raising=False)
+    monkeypatch.setattr(device_subscription, "IAM_INTERVAL", interval)
     active = subscription_id(DEVICE_A, 0)
     client = make_client(scripted_starts, {active: RESPONDS})
     await client.start_subscriptions()
