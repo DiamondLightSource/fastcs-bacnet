@@ -2,7 +2,6 @@ import asyncio
 
 from fastcs.attributes import AttrR, AttrRW
 from fastcs.controllers.controller import Controller
-from fastcs.datatypes import Float
 from fastcs.util import ONCE
 
 from dummy.FastCS.polling_device_controller import (
@@ -37,8 +36,8 @@ class SubscriptionDeviceController(Controller):
             )
 
             if variable_type is ReadWriteVariable:
-                attribute = AttrRW(Float(), variable_reference)
+                attribute = AttrRW(float, variable_reference)
             else:
-                attribute = AttrR(Float(), variable_reference)
+                attribute = AttrR(float, variable_reference)
 
             self.add_attribute(variable_name, attribute)

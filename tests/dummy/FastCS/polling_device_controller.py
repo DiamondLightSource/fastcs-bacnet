@@ -2,7 +2,6 @@ from dataclasses import dataclass
 
 from fastcs.attributes import AttributeIO, AttributeIORef, AttrR, AttrRW, AttrW
 from fastcs.controllers.controller import Controller
-from fastcs.datatypes import Float
 
 from dummy.generic.device import Device as GenericDevice
 from dummy.generic.device_variables.device_variable import DeviceVariable
@@ -43,8 +42,8 @@ class PollingDeviceController(Controller):
             )
 
             if variable_type is ReadWriteVariable:
-                attribute = AttrRW(Float(), variable_reference)
+                attribute = AttrRW(float, variable_reference)
             else:
-                attribute = AttrR(Float(), variable_reference)
+                attribute = AttrR(float, variable_reference)
 
             self.add_attribute(variable_name, attribute)

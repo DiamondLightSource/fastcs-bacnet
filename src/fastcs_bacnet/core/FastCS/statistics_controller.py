@@ -5,7 +5,7 @@ from collections import Counter
 import numpy
 from fastcs.attributes import AttrR
 from fastcs.controllers import Controller, ControllerVector
-from fastcs.datatypes import Float, Int, String, Waveform
+from fastcs.datatypes import Array1D, Limits, NumericLimits
 from fastcs.logging import logger
 from fastcs.methods import scan
 
@@ -14,6 +14,8 @@ from fastcs_bacnet.core.BAC0.device_subscription import DeviceSubscription
 from fastcs_bacnet.core.BAC0.object_subscription import (
     SubscriptionStatus,
 )
+
+COUNT_LIMITS = NumericLimits(control=Limits(low=0), display=Limits(low=0))
 
 # Longest the list of objects not responding on a device may be
 MAX_NOT_RESPONDING_LENGTH = 200
@@ -54,13 +56,13 @@ class DeviceStatisticsController(Controller):
     """
 
     # When the device was last heard from (a CoV update or an I-Am), in local time
-    last_contact = AttrR(String())
+    last_contact = AttrR(str)
     # Seconds since the device was last heard from. If it never has been, the
     # seconds since the IOC started, so an alarm on it still works.
-    seconds_since_contact = AttrR(Float(units="s", prec=0))
+    seconds_since_contact = AttrR(float, units="s", precision=0)
     # Objects on the device updates are not being received from, and why
-    count_not_responding = AttrR(Int(min=0))
-    not_responding = AttrR(String(length=MAX_NOT_RESPONDING_LENGTH))
+    count_not_responding = AttrR(int, limits=COUNT_LIMITS)
+    not_responding = AttrR(str, length=MAX_NOT_RESPONDING_LENGTH)
 
     def __init__(self, device: DeviceSubscription):
         self._device = device
@@ -107,20 +109,20 @@ class StatisticsController(Controller):
 
     _bacnet_client: BacnetClient
 
-    running_tasks = AttrR(Int(min=0))
+    running_tasks = AttrR(int, limits=COUNT_LIMITS)
 
-    total_subscriptions = AttrR(Int(min=0))
+    total_subscriptions = AttrR(int, limits=COUNT_LIMITS)
     # Count of subscriptions in the Active state
-    active_subscriptions = AttrR(Int(min=0))
+    active_subscriptions = AttrR(int, limits=COUNT_LIMITS)
     # Count of subscriptions in the Inactive state
-    inactive_subscriptions = AttrR(Int(min=0))
+    inactive_subscriptions = AttrR(int, limits=COUNT_LIMITS)
 
-    total_devices = AttrR(Int(min=0))
+    total_devices = AttrR(int, limits=COUNT_LIMITS)
     # An Active device has one or more active subscriptions
-    count_active_devices = AttrR(Int(min=0))
+    count_active_devices = AttrR(int, limits=COUNT_LIMITS)
     active_devices: AttrR[numpy.ndarray]
     # An Inactive device has zero active subscriptions
-    count_inactive_devices = AttrR(Int(min=0))
+    count_inactive_devices = AttrR(int, limits=COUNT_LIMITS)
     inactive_devices: AttrR[numpy.ndarray]
 
     def __init__(self, bacnet_client: BacnetClient):
@@ -146,10 +148,10 @@ class StatisticsController(Controller):
     async def initialise(self):
         device_count = len(self._bacnet_client.get_devices())
         self.add_attribute(
-            "active_devices", AttrR(Waveform(numpy.int32, shape=(device_count,)))
+            "active_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
         )
         self.add_attribute(
-            "inactive_devices", AttrR(Waveform(numpy.int32, shape=(device_count,)))
+            "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
         )
 
     @scan(period=5.0)
@@ -203,9 +205,15 @@ class StatisticsController(Controller):
             tg.create_task(self.inactive_subscriptions.update(inactive_subscriptions))
             tg.create_task(self.total_devices.update(device_count))
             tg.create_task(self.count_active_devices.update(count_active_devices))
-            tg.create_task(self.active_devices.update(active_devices))
+            # Arrays of the attributes' dtype, as an empty list would be float64,
+            # which FastCS will not cast to int32
+            tg.create_task(
+                self.active_devices.update(numpy.array(active_devices, numpy.int32))
+            )
             tg.create_task(self.count_inactive_devices.update(count_inactive_devices))
-            tg.create_task(self.inactive_devices.update(inactive_devices))
+            tg.create_task(
+                self.inactive_devices.update(numpy.array(inactive_devices, numpy.int32))
+            )
 
         now = time.time()
         for device_instance, device_statistics in self._device_statistics.items():
