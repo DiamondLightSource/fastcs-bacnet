@@ -11,8 +11,9 @@ from fastcs.logging import LogLevel
 
 from fastcs_bacnet import __version__
 from fastcs_bacnet.__main__ import main
+from fastcs_bacnet.core.archiver import statistics_pvs
 from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
-from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_SCREENS_DIR
+from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_IOC_NAME, DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.ip_mapping import IpMappingError
 from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
 from fastcs_bacnet.core.served_names import IocNameClashError
@@ -162,11 +163,37 @@ def test_generate_writes_the_archiver_group(tmp_path: Path):
         str(group),
     )
 
-    # Every object in the mapping file, not only the new ones
+    # Every object in the mapping file, not only the new ones, then the default
+    # IOC's statistics PVs for both devices
     assert group.read_text().splitlines() == [
         "SV-BM-CH1-01:RUN 1000 Monitor",
         *[f"{row[-1]} {1000 if row[2] >= 3 else 1} Monitor" for row in EXAMPLE_ROWS],
+        *[
+            f"{pv_name} 5 Monitor"
+            for pv_name, _ in statistics_pvs(
+                DEFAULT_IOC_NAME, [EXAMPLE_DEVICE, OTHER_DEVICE]
+            )
+        ],
     ]
+
+
+def test_generate_names_the_statistics_pvs_after_the_ioc(tmp_path: Path):
+    group = tmp_path / "BMS.grp"
+
+    generate(
+        tmp_path / "mapping.csv",
+        IP_MAPPING_FILE,
+        "--archiver-out",
+        str(group),
+        "--ioc-name",
+        "SV-BM-SERV-03",
+    )
+
+    statistics = [line for line in group.read_text().splitlines() if ":STATS:" in line]
+    assert statistics[0] == "SV-BM-SERV-03:STATS:TotalSubscriptions 5 Monitor"
+    assert statistics[-1] == (
+        f"SV-BM-SERV-03:STATS:Device:{EXAMPLE_DEVICE}:CountNotResponding 5 Monitor"
+    )
 
 
 def test_generate_rejects_pv_names_under_the_ioc_name(tmp_path: Path):

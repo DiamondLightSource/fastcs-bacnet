@@ -11,7 +11,10 @@ from fastcs.transports.epics.options import EpicsCAOptions
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID, sort_dict
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
-from fastcs_bacnet.core.FastCS.statistics_controller import StatisticsController
+from fastcs_bacnet.core.FastCS.statistics_controller import (
+    STATISTICS_NAME,
+    StatisticsController,
+)
 from fastcs_bacnet.core.served_names import (
     check_not_under_ioc_name,
     plan_served_names,
@@ -78,7 +81,7 @@ async def fastcs_bacnet(
             controllers.append(controller)
 
         statistics_controller = StatisticsController(bacnet_client)
-        statistics_controller.set_path([ioc_name, "STATS"])
+        statistics_controller.set_path([ioc_name, STATISTICS_NAME])
         controllers.append(statistics_controller)
 
         # Note that this would more properly be some kind of one-time initalisation in

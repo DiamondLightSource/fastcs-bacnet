@@ -14,6 +14,16 @@ from fastcs_bacnet.core.BAC0.device_subscription import DeviceSubscription
 from fastcs_bacnet.core.BAC0.object_subscription import (
     SubscriptionStatus,
 )
+from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
+
+# The statistics PVs are named <IOC name>:STATS:<attribute>, and each device's
+# <IOC name>:STATS:Device:<device instance>:<attribute>
+STATISTICS_NAME = "STATS"
+DEVICE_STATISTICS_NAME = "Device"
+
+# Seconds between updates of the statistics. The archived ones (ArchivedAttrR)
+# are archived no faster than this.
+STATISTICS_PERIOD = 5.0
 
 COUNT_LIMITS = NumericLimits(control=Limits(low=0), display=Limits(low=0))
 
@@ -55,13 +65,19 @@ class DeviceStatisticsController(Controller):
     A FastCS controller for statistics about one device
     """
 
+    # Only count_not_responding is archived (ArchivedAttrR): the others change on
+    # every update or every scan, or repeat it
+
     # When the device was last heard from (a CoV update or an I-Am), in local time
     last_contact = AttrR(str)
     # Seconds since the device was last heard from. If it never has been, the
     # seconds since the IOC started, so an alarm on it still works.
     seconds_since_contact = AttrR(float, units="s", precision=0)
-    # Objects on the device updates are not being received from, and why
-    count_not_responding = AttrR(int, limits=COUNT_LIMITS)
+    # Objects on the device updates are not being received from, and why.
+    # Only the count is archived, as the list repeats it.
+    count_not_responding = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     not_responding = AttrR(str, length=MAX_NOT_RESPONDING_LENGTH)
 
     def __init__(self, device: DeviceSubscription):
@@ -109,21 +125,38 @@ class StatisticsController(Controller):
 
     _bacnet_client: BacnetClient
 
-    running_tasks = AttrR(int, limits=COUNT_LIMITS)
-
-    total_subscriptions = AttrR(int, limits=COUNT_LIMITS)
+    # The counts are archived (ArchivedAttrR); the lists of devices are not, as
+    # they repeat what the counts show. The Archiver group file lists them in this
+    # order.
+    total_subscriptions = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     # Count of subscriptions in the Active state
-    active_subscriptions = AttrR(int, limits=COUNT_LIMITS)
+    active_subscriptions = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     # Count of subscriptions in the Inactive state
-    inactive_subscriptions = AttrR(int, limits=COUNT_LIMITS)
+    inactive_subscriptions = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
 
-    total_devices = AttrR(int, limits=COUNT_LIMITS)
+    total_devices = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     # An Active device has one or more active subscriptions
-    count_active_devices = AttrR(int, limits=COUNT_LIMITS)
+    count_active_devices = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     active_devices: AttrR[numpy.ndarray]
     # An Inactive device has zero active subscriptions
-    count_inactive_devices = AttrR(int, limits=COUNT_LIMITS)
+    count_inactive_devices = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
     inactive_devices: AttrR[numpy.ndarray]
+
+    running_tasks = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
 
     def __init__(self, bacnet_client: BacnetClient):
 
@@ -138,7 +171,7 @@ class StatisticsController(Controller):
             for device in bacnet_client.get_devices()
         }
         self.add_sub_controller(
-            "Device",
+            DEVICE_STATISTICS_NAME,
             ControllerVector(
                 self._device_statistics,
                 description="Statistics for each device, by device instance",
@@ -154,7 +187,7 @@ class StatisticsController(Controller):
             "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
         )
 
-    @scan(period=5.0)
+    @scan(period=STATISTICS_PERIOD)
     async def update_attributes(self):
         try:
             await self._update_attributes()

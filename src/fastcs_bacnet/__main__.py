@@ -73,7 +73,7 @@ def main(args: Sequence[str] | None = None) -> None:
         default=None,
         metavar="PATH",
         help="Also write the EPICS Archiver group file (e.g. BMS.grp), archiving "
-        "every PV in the mapping file",
+        "every PV in the mapping file and the IOC's statistics PVs",
     )
 
     serve_parser = commands.add_parser(
@@ -159,9 +159,11 @@ def _generate(arguments: Namespace) -> None:
 
     write_pv_mapping(entries, mapping)
     if arguments.archiver_out is not None:
-        write_archiver_group(entries, arguments.archiver_out)
+        archived = write_archiver_group(
+            entries, arguments.archiver_out, arguments.ioc_name
+        )
         logger.info(
-            f"Wrote Archiver group of {len(entries)} PVs to {arguments.archiver_out}"
+            f"Wrote Archiver group of {archived} PVs to {arguments.archiver_out}"
         )
     _report_new_objects(mapping, existing, new)
 

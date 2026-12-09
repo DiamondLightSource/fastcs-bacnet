@@ -7,12 +7,19 @@ from fastcs.controllers import Controller
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.object_subscription import ObjectSubscription
 from fastcs_bacnet.core.BAC0.subscription_id import PVNode, SubscriptionID
+from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
 from fastcs_bacnet.core.FastCS.bacnet_attributes import (
     AnalogAttributeIO,
     AnalogAttributeIORef,
     BinaryAttributeIO,
     BinaryAttributeIORef,
 )
+
+# Seconds between archived samples of each kind of object, as in the existing
+# BMS.grp. Binary objects change rarely, so are only sampled every 1000 s, but
+# every change is still archived as they are monitored.
+ANALOG_ARCHIVE_PERIOD = 1
+BINARY_ARCHIVE_PERIOD = 1000
 
 
 class InvalidObjectTypeError(Exception):
@@ -65,32 +72,44 @@ class BacnetSubController(Controller):
         for pv, subscription_id in pvs.items():
             object_subscription = bacnet_client.get_subscription(subscription_id)
 
-            attr = self._create_attribute(subscription_id)
+            attr = create_object_attribute(subscription_id)
 
             self.add_attribute(pv, attr)
             set_subscription_callback(object_subscription, attr)
 
-    def _create_attribute(
-        self, subscription_id: SubscriptionID
-    ) -> AttrR[float, AnalogAttributeIORef] | AttrR[bool, BinaryAttributeIORef]:
-        if subscription_id.object_id.object_type.startswith("analog"):
-            attr = AttrR(
-                float,
-                io_ref=AnalogAttributeIORef(subscription_id=subscription_id),
-            )
 
-        elif subscription_id.object_id.object_type.startswith("binary"):
-            attr = AttrR(
-                bool,
-                io_ref=BinaryAttributeIORef(subscription_id=subscription_id),
-            )
+def create_object_attribute(
+    subscription_id: SubscriptionID,
+) -> (
+    ArchivedAttrR[float, AnalogAttributeIORef]
+    | ArchivedAttrR[bool, BinaryAttributeIORef]
+):
+    """
+    The attribute serving an object's present value
 
-        else:
-            raise InvalidObjectTypeError(
-                f"Bacnet object type was not recognised by BacnetSubcontroller "
-                f"object type: {subscription_id.object_id.object_type}"
-            )
-        return attr
+    Every object's PV is archived, with a period depending on its type. The
+    Archiver group file (see archiver.py) takes each object's period from the
+    attribute made here, so what is archived follows what is served.
+
+    Raises InvalidObjectTypeError if the object is not analog or binary
+    """
+    object_type = subscription_id.object_id.object_type
+    if object_type.startswith("analog"):
+        return ArchivedAttrR(
+            float,
+            archive_period=ANALOG_ARCHIVE_PERIOD,
+            io_ref=AnalogAttributeIORef(subscription_id=subscription_id),
+        )
+    if object_type.startswith("binary"):
+        return ArchivedAttrR(
+            bool,
+            archive_period=BINARY_ARCHIVE_PERIOD,
+            io_ref=BinaryAttributeIORef(subscription_id=subscription_id),
+        )
+    raise InvalidObjectTypeError(
+        f"Bacnet object type was not recognised by BacnetSubcontroller "
+        f"object type: {object_type}"
+    )
 
 
 def set_subscription_callback(object_subscription: ObjectSubscription, attr: AttrR):
