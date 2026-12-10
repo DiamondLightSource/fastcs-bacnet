@@ -19,6 +19,7 @@ dependencies = [
     "configobj",
     "xlrd",
     "openpyxl",
+    "psutil>=7.2.2",
 ] # Add project dependencies here, e.g. ["click", "numpy"]
 dynamic = ["version"]
 license = "Apache-2.0"

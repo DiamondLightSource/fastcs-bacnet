@@ -12,11 +12,14 @@ serve: runs the IOC from the mapping file and the Device to IP mapping file
 import asyncio
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Sequence
+from enum import StrEnum
+from ipaddress import IPv4Network
 from pathlib import Path
 
 from fastcs.logging import LogLevel, configure_logging, logger
 
 from fastcs_bacnet.core.archiver import write_archiver_group
+from fastcs_bacnet.core.bacnet_address import device_id_from_ip, find_bacnet_address
 from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.fastcs_bacnet import (
     DEFAULT_IOC_NAME,
@@ -41,8 +44,18 @@ from . import __version__
 
 __all__ = ["main"]
 
-# The device_id value for BAC0 to pick a random BACnet device ID
-RANDOM_DEVICE_ID = "random"
+
+class DeviceIdSource(StrEnum):
+    """The values of device_id that say where the device ID comes from, rather
+    than giving it"""
+
+    FROM_IP = "from-ip"
+    """Made from the IOC's address in --bacnet-network, by IFM's rule (see
+    device_id_from_ip)"""
+
+    RANDOM = "random"
+    """Picked at random by BAC0, so it changes every time the IOC starts. For
+    testing only"""
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -92,10 +105,21 @@ def main(args: Sequence[str] | None = None) -> None:
     serve_parser.add_argument(
         "device_id",
         type=_device_id,
-        help=f"The IOC's own BACnet device ID, from {MIN_DEVICE_ID} to "
-        f"{MAX_DEVICE_ID}, or '{RANDOM_DEVICE_ID}' for a random one that changes "
-        "every time the IOC starts (for testing only). Required, so it is never "
-        "left at a default",
+        help=f"The IOC's own BACnet device ID: from {MIN_DEVICE_ID} to "
+        f"{MAX_DEVICE_ID}; '{DeviceIdSource.FROM_IP}' to make it from the IOC's "
+        "address in --bacnet-network by IFM's rule (the last digit of the second "
+        "and third octets, then all of the fourth, so 192.168.4.243 is 84243); "
+        f"or '{DeviceIdSource.RANDOM}' for a random one that changes every time "
+        "the IOC starts (for testing only). Required, so it is never left at a "
+        "default",
+    )
+    serve_parser.add_argument(
+        "--bacnet-network",
+        type=_network,
+        metavar="NETWORK",
+        help="The BACnet network, e.g. 192.168.0.0/16: BACnet is sent and "
+        "received on this machine's address in it, which must be its only one "
+        "there (default: the address of the default route)",
     )
     serve_parser.add_argument(
         "--screens-dir",
@@ -107,6 +131,14 @@ def main(args: Sequence[str] | None = None) -> None:
     )
 
     arguments = parser.parse_args(args)
+    if (
+        arguments.command == "serve"
+        and arguments.device_id == DeviceIdSource.FROM_IP
+        and arguments.bacnet_network is None
+    ):
+        serve_parser.error(
+            f"device_id '{DeviceIdSource.FROM_IP}' needs --bacnet-network"
+        )
     configure_logging(arguments.log_level)
 
     # Fail before reading anything if the mapping file's format is unknown
@@ -155,19 +187,31 @@ def _add_common_arguments(parser: ArgumentParser) -> None:
     )
 
 
-def _device_id(value: str) -> int | None:
-    """Parse device_id: a BACnet device ID, or None for RANDOM_DEVICE_ID"""
-    if value.lower() == RANDOM_DEVICE_ID:
-        return None
+def _device_id(value: str) -> int | DeviceIdSource:
+    """Parse device_id: a BACnet device ID, or a DeviceIdSource saying where it
+    comes from"""
+    if value.lower() in list(DeviceIdSource):
+        return DeviceIdSource(value.lower())
     try:
         device_id = int(value)
         check_device_id(device_id)
     except ValueError as e:
+        sources = " or ".join(f"'{source}'" for source in DeviceIdSource)
         raise ArgumentTypeError(
             f"must be a BACnet device ID from {MIN_DEVICE_ID} to {MAX_DEVICE_ID}, "
-            f"or '{RANDOM_DEVICE_ID}', not {value!r}"
+            f"{sources}, not {value!r}"
         ) from e
     return device_id
+
+
+def _network(value: str) -> IPv4Network:
+    """Parse --bacnet-network: an IPv4 network, such as 192.168.0.0/16"""
+    try:
+        return IPv4Network(value)
+    except ValueError as e:
+        raise ArgumentTypeError(
+            f"must be an IPv4 network such as 192.168.0.0/16, not {value!r}: {e}"
+        ) from e
 
 
 def _generate(arguments: Namespace) -> None:
@@ -227,10 +271,30 @@ def _serve(arguments: Namespace) -> None:
     entries = read_pv_mapping(arguments.mapping, ip_mapping)
     logger.info(f"Serving {len(entries)} PVs from {arguments.mapping}")
 
+    bacnet_address = None
+    if arguments.bacnet_network is not None:
+        bacnet_address = find_bacnet_address(arguments.bacnet_network)
+        logger.info(
+            f"Using BACnet address {bacnet_address} in {arguments.bacnet_network}"
+        )
+
+    given: int | DeviceIdSource = arguments.device_id
+    device_id: int | None
+    match given:
+        case DeviceIdSource.RANDOM:
+            device_id = None
+        case DeviceIdSource.FROM_IP:
+            # Checked when the arguments were parsed
+            assert bacnet_address is not None
+            device_id = device_id_from_ip(bacnet_address.ip)
+        case int():
+            device_id = given
+
     asyncio.run(
         fastcs_bacnet(
             pv_names_dict(entries),
-            device_id=arguments.device_id,
+            device_id=device_id,
+            bacnet_address=bacnet_address,
             screens_dir=arguments.screens_dir,
             ioc_name=arguments.ioc_name,
         )

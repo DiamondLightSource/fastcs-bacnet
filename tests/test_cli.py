@@ -2,6 +2,7 @@
 # the mapping file, and serve, which runs the IOC from the mapping file alone
 import subprocess
 import sys
+from ipaddress import IPv4Interface
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from fastcs.logging import LogLevel
 from fastcs_bacnet import __version__
 from fastcs_bacnet.__main__ import main
 from fastcs_bacnet.core.archiver import statistics_pvs
+from fastcs_bacnet.core.bacnet_address import BacnetAddressError
 from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
 from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_IOC_NAME, DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.ip_mapping import IpMappingError
@@ -329,6 +331,7 @@ def test_serve_runs_the_ioc_from_the_mapping_file(tmp_path: Path):
     }
     assert kwargs == {
         "device_id": IOC_DEVICE_ID,
+        "bacnet_address": None,
         "screens_dir": DEFAULT_SCREENS_DIR,
         "ioc_name": "SV-BM-SERV-02",
     }
@@ -351,6 +354,7 @@ def test_serve_options(tmp_path: Path):
 
     assert ioc.call_args.kwargs == {
         "device_id": 4194302,
+        "bacnet_address": None,
         "screens_dir": tmp_path,
         "ioc_name": "SV-BM-SERV-03",
     }
@@ -384,9 +388,77 @@ def test_serve_rejects_invalid_device_ids(capsys, device_id: str):
         main(["serve", "mapping.csv", "ip_map.csv", device_id])
 
     assert (
-        "device_id: must be a BACnet device ID from 1 to 4194302, or 'random', "
-        f"not {device_id!r}"
+        "device_id: must be a BACnet device ID from 1 to 4194302, 'from-ip' or "
+        f"'random', not {device_id!r}"
     ) in capsys.readouterr().err
+
+
+def write_one_object(tmp_path: Path) -> tuple[Path, Path]:
+    """A mapping file of one object, and the IP mapping file it needs"""
+    return (
+        write_mapping(
+            tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+        ),
+        write_ip_mapping(tmp_path, OTHER_DEVICE),
+    )
+
+
+# Every machine has the loopback address, 127.0.0.1/8, the only one in 127.0.0.0/8
+@pytest.mark.parametrize("device_id", ["from-ip", "FROM-IP"])
+def test_serve_device_id_from_the_bacnet_address(tmp_path: Path, device_id: str):
+    ioc = serve(
+        *write_one_object(tmp_path),
+        "--bacnet-network",
+        "127.0.0.0/8",
+        device_id=device_id,
+    )
+
+    # 127.0.0.1 gives 0, 0 and 1
+    assert ioc.call_args.kwargs["device_id"] == 1
+    assert ioc.call_args.kwargs["bacnet_address"] == IPv4Interface("127.0.0.1/8")
+
+
+def test_serve_bacnet_network_with_a_given_device_id(tmp_path: Path):
+    ioc = serve(*write_one_object(tmp_path), "--bacnet-network", "127.0.0.0/8")
+
+    assert ioc.call_args.kwargs["device_id"] == IOC_DEVICE_ID
+    assert ioc.call_args.kwargs["bacnet_address"] == IPv4Interface("127.0.0.1/8")
+
+
+def test_serve_device_id_from_ip_needs_the_bacnet_network(capsys):
+    """BAC0's own choice of address, the default route's, is not on the BMS
+    network in Kubernetes, so the device ID would be wrong"""
+    with pytest.raises(SystemExit):
+        main(["serve", "mapping.csv", "ip_map.csv", "from-ip"])
+
+    assert "device_id 'from-ip' needs --bacnet-network" in capsys.readouterr().err
+
+
+# A network with host bits set, and not a network
+@pytest.mark.parametrize("network", ["192.168.4.243/16", "BMS"])
+def test_serve_rejects_invalid_bacnet_networks(capsys, network: str):
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "serve",
+                "mapping.csv",
+                "ip_map.csv",
+                "from-ip",
+                "--bacnet-network",
+                network,
+            ]
+        )
+
+    assert (
+        "--bacnet-network: must be an IPv4 network such as 192.168.0.0/16, "
+        f"not {network!r}"
+    ) in capsys.readouterr().err
+
+
+def test_serve_needs_an_address_in_the_bacnet_network(tmp_path: Path):
+    # TEST-NET-1, reserved for documentation, so never this machine's
+    with pytest.raises(BacnetAddressError, match="192.0.2.0/24, found none"):
+        serve(*write_one_object(tmp_path), "--bacnet-network", "192.0.2.0/24")
 
 
 @pytest.mark.parametrize(

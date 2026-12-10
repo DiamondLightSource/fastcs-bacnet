@@ -1,6 +1,7 @@
 # End-to-End (e2e) tests of fastcs-bacnet
 import asyncio
 from collections.abc import AsyncGenerator
+from ipaddress import IPv4Interface
 from pathlib import Path
 
 import aioca
@@ -21,6 +22,9 @@ from .conftest import DeviceData
 IOC_NAME = "SV-BM-SERV-02"
 # The IOC's own BACnet device ID, unlike any of the dummy devices'
 IOC_DEVICE_ID = 1234
+# The IOC's own address in the BACnet network, the dummy devices' (127.0.0.1),
+# not the default route's
+IOC_BACNET_ADDRESS = IPv4Interface("127.0.0.1/8")
 
 
 # PV names FastCS cannot serve as they are, for the first device's first objects,
@@ -74,7 +78,12 @@ async def fastcs_application(
             subscriptions.update({SubscriptionID(addr, obj_id): object.pv})
 
     task = asyncio.create_task(
-        fastcs_bacnet(subscriptions, device_id=IOC_DEVICE_ID, screens_dir=screens_dir)
+        fastcs_bacnet(
+            subscriptions,
+            device_id=IOC_DEVICE_ID,
+            bacnet_address=IOC_BACNET_ADDRESS,
+            screens_dir=screens_dir,
+        )
     )
     yield
     task.cancel()
@@ -136,8 +145,12 @@ async def test_all_object_creation_subscription(
                 f"object {object}"
             )
 
-    # BAC0 runs as the device ID given, not a random one
-    assert f"BACnet device ID {IOC_DEVICE_ID}\n" in loguru_caplog.text
+    # BAC0 runs as the device ID given, not a random one, at the address given,
+    # not the default route's
+    assert (
+        f"BACnet device ID {IOC_DEVICE_ID} at {IOC_BACNET_ADDRESS.ip}:47808\n"
+        in loguru_caplog.text
+    )
 
     # PV names FastCS cannot serve as they are are aliases of records with other
     # names, which give the same values and are shown on the device's screen
