@@ -24,10 +24,26 @@ DEFAULT_SCREENS_DIR = Path("./screens")
 # The IOC's name, which prefixes its statistics PVs. The existing BMS IOC is
 # SV-BM-SERV-01.
 DEFAULT_IOC_NAME = "SV-BM-SERV-02"
+# The highest BACnet device instance: 4194303 means "any device". 0 is valid in
+# BACnet, but BAC0 takes it as no device ID given, and picks a random one
+MIN_DEVICE_ID = 1
+MAX_DEVICE_ID = 4194302
+
+
+def check_device_id(device_id: int | None) -> None:
+    """Raise ValueError if device_id cannot be the IOC's BACnet device ID. None
+    means BAC0 picks a random one."""
+    if device_id is not None and not MIN_DEVICE_ID <= device_id <= MAX_DEVICE_ID:
+        raise ValueError(
+            f"BACnet device ID {device_id} is not between {MIN_DEVICE_ID} and "
+            f"{MAX_DEVICE_ID}"
+        )
 
 
 async def fastcs_bacnet(
     pv_names_dict: dict[SubscriptionID, str],
+    *,
+    device_id: int | None,
     screens_dir: Path = DEFAULT_SCREENS_DIR,
     ioc_name: str = DEFAULT_IOC_NAME,
 ):
@@ -38,6 +54,9 @@ async def fastcs_bacnet(
 
     pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
         to the name of the EPICS PV each should be served as
+    device_id: The IOC's own BACnet device ID, or None for BAC0 to pick a random
+        one, which changes every time the IOC starts. Required, so production
+        never runs with a random one by mistake
     screens_dir: The directory the generated Phoebus screens are written to
     ioc_name: The IOC's name, a device name in the DLS naming convention. Its
         statistics PVs are served as <ioc_name>:STATS:..., so no PV in
@@ -47,9 +66,11 @@ async def fastcs_bacnet(
     generated name (see plan_served_names), which is the name the screens show.
 
     Raises ValueError, before starting anything, if the PV names cannot all be
-    served, including IocNameClashError if any is under ioc_name
+    served, including IocNameClashError if any is under ioc_name, or if
+    device_id is not a valid BACnet device ID
     """
 
+    check_device_id(device_id)
     check_not_under_ioc_name(pv_names_dict.values(), ioc_name)
     served_names = plan_served_names(pv_names_dict)
     sorted_dict = sort_dict(served_names.names)
@@ -64,7 +85,10 @@ async def fastcs_bacnet(
 
     subscriptions = list(pv_names_dict.keys())
 
-    async with start() as bac0:
+    async with start(deviceId=device_id) as bac0:
+        logger.info(
+            f"BACnet device ID {bac0.Boid}" + (" (random)" if device_id is None else "")
+        )
         bacnet_client = BacnetClient(bac0, initial_subscriptions=subscriptions)
         gui_options = EpicsGUIOptions(output_dir=screens_dir, title="BMS GUIs")
         epics_ca = EpicsCATransport(

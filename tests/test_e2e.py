@@ -19,6 +19,8 @@ from .conftest import DeviceData
 
 # The IOC's name by default, which prefixes the statistics PVs
 IOC_NAME = "SV-BM-SERV-02"
+# The IOC's own BACnet device ID, unlike any of the dummy devices'
+IOC_DEVICE_ID = 1234
 
 
 # PV names FastCS cannot serve as they are, for the first device's first objects,
@@ -71,7 +73,9 @@ async def fastcs_application(
             obj_id = ObjectIdentifier(object.object_type, object.object_instance)
             subscriptions.update({SubscriptionID(addr, obj_id): object.pv})
 
-    task = asyncio.create_task(fastcs_bacnet(subscriptions, screens_dir=screens_dir))
+    task = asyncio.create_task(
+        fastcs_bacnet(subscriptions, device_id=IOC_DEVICE_ID, screens_dir=screens_dir)
+    )
     yield
     task.cancel()
     await task
@@ -114,6 +118,7 @@ async def wait_for_pv_value(
 
 
 async def test_all_object_creation_subscription(
+    loguru_caplog: pytest.LogCaptureFixture,
     device_data: list[DeviceData],
     fastcs_application: None,
     screens_dir: Path,
@@ -130,6 +135,9 @@ async def test_all_object_creation_subscription(
                 f"Did not find expected value for device {device.device_name} "
                 f"object {object}"
             )
+
+    # BAC0 runs as the device ID given, not a random one
+    assert f"BACnet device ID {IOC_DEVICE_ID}\n" in loguru_caplog.text
 
     # PV names FastCS cannot serve as they are are aliases of records with other
     # names, which give the same values and are shown on the device's screen
@@ -193,4 +201,21 @@ async def test_pv_names_under_the_ioc_name_are_rejected():
     # Rejected before anything is started, so this does not wait for long
     with pytest.raises(ValueError, match=f"under the IOC name {IOC_NAME}"):
         async with asyncio.timeout(5):
-            await fastcs_bacnet({subscription_id: f"{IOC_NAME}:GF:AI1"})
+            await fastcs_bacnet(
+                {subscription_id: f"{IOC_NAME}:GF:AI1"}, device_id=IOC_DEVICE_ID
+            )
+
+
+@pytest.mark.parametrize("device_id", [0, 4194303])
+async def test_invalid_device_ids_are_rejected(device_id: int):
+    """0 would be taken by BAC0 as none given, and 4194303 means any device"""
+    subscription_id = SubscriptionID(
+        IPv4SocketAddress("127.0.0.1", 47808, 1), ObjectIdentifier("analog-input", 1)
+    )
+
+    # Rejected before anything is started, so this does not wait for long
+    with pytest.raises(ValueError, match=f"device ID {device_id} is not between"):
+        async with asyncio.timeout(5):
+            await fastcs_bacnet(
+                {subscription_id: "SV-BM-TEST-01:GF:AI1"}, device_id=device_id
+            )

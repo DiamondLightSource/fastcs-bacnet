@@ -26,6 +26,8 @@ HEADINGS = (
 )
 # Another device, already in the mapping file
 OTHER_DEVICE = 555
+# The IOC's own BACnet device ID, which serve requires
+IOC_DEVICE_ID = 1234
 
 # The rows the example EDE file adds, in sorted order
 EXAMPLE_ROWS = [
@@ -80,13 +82,26 @@ def generate(mapping: Path, ip_mapping: Path = IP_MAPPING_FILE, *extra_args: str
     ioc.assert_not_called()
 
 
-def serve(mapping: Path, ip_mapping: Path, *extra_args: str) -> MagicMock:
+def serve(
+    mapping: Path,
+    ip_mapping: Path,
+    *extra_args: str,
+    device_id: str = str(IOC_DEVICE_ID),
+) -> MagicMock:
     # A plain MagicMock, as an AsyncMock would create a coroutine nothing awaits
     with (
         patch("fastcs_bacnet.__main__.fastcs_bacnet", new_callable=MagicMock) as ioc,
         patch("fastcs_bacnet.__main__.asyncio.run"),
     ):
-        main(["serve", str(mapping), str(ip_mapping), *extra_args])
+        main(
+            [
+                "serve",
+                str(mapping),
+                str(ip_mapping),
+                device_id,
+                *extra_args,
+            ]
+        )
     return ioc
 
 
@@ -312,7 +327,11 @@ def test_serve_runs_the_ioc_from_the_mapping_file(tmp_path: Path):
             3,
         ): "SV-BM-EHAHU-10:GF:GIZ:RUN",
     }
-    assert kwargs == {"screens_dir": DEFAULT_SCREENS_DIR, "ioc_name": "SV-BM-SERV-02"}
+    assert kwargs == {
+        "device_id": IOC_DEVICE_ID,
+        "screens_dir": DEFAULT_SCREENS_DIR,
+        "ioc_name": "SV-BM-SERV-02",
+    }
 
 
 def test_serve_options(tmp_path: Path):
@@ -327,12 +346,47 @@ def test_serve_options(tmp_path: Path):
         str(tmp_path),
         "--ioc-name",
         "SV-BM-SERV-03",
+        device_id="4194302",
     )
 
     assert ioc.call_args.kwargs == {
+        "device_id": 4194302,
         "screens_dir": tmp_path,
         "ioc_name": "SV-BM-SERV-03",
     }
+
+
+@pytest.mark.parametrize("device_id", ["random", "RANDOM"])
+def test_serve_device_id_can_be_random(tmp_path: Path, device_id: str):
+    """For testing, BAC0 can pick a random device ID, but only when asked to"""
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+
+    ioc = serve(path, write_ip_mapping(tmp_path, OTHER_DEVICE), device_id=device_id)
+
+    assert ioc.call_args.kwargs["device_id"] is None
+
+
+def test_serve_requires_a_device_id(capsys):
+    """So production never runs with a default (random) device ID"""
+    with pytest.raises(SystemExit):
+        main(["serve", "mapping.csv", "ip_map.csv"])
+
+    assert "required: device_id" in capsys.readouterr().err
+
+
+# 0 is a valid BACnet device ID, but BAC0 takes it as none given, and picks a
+# random one; 4194303 means any device
+@pytest.mark.parametrize("device_id", ["0", "-1", "4194303", "1.5", "abc", ""])
+def test_serve_rejects_invalid_device_ids(capsys, device_id: str):
+    with pytest.raises(SystemExit):
+        main(["serve", "mapping.csv", "ip_map.csv", device_id])
+
+    assert (
+        "device_id: must be a BACnet device ID from 1 to 4194302, or 'random', "
+        f"not {device_id!r}"
+    ) in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -356,7 +410,16 @@ def test_log_level(tmp_path: Path, args: list[str], level: LogLevel):
 
 def test_log_level_must_be_known(capsys):
     with pytest.raises(SystemExit):
-        main(["serve", "mapping.csv", "ip_map.csv", "--log-level", "LOUD"])
+        main(
+            [
+                "serve",
+                "mapping.csv",
+                "ip_map.csv",
+                str(IOC_DEVICE_ID),
+                "--log-level",
+                "LOUD",
+            ]
+        )
 
     assert "--log-level" in capsys.readouterr().err
 
