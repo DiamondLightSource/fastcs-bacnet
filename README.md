@@ -207,7 +207,10 @@ production IOC never runs with an ID nobody chose. It is one of:
 - `from-ip`, to make it from the IOC's address in `--bacnet-network`, which it
   needs, by IFM's rule: the last digit of the second and third octets, then all
   of the fourth. So 192.168.4.243 is 84243. This is for Kubernetes, where the
-  IOC can run on any node, and each node's address has its own ID;
+  IOC can run on any node, and each node's address has its own ID. Every third
+  octet assigned on the BMS network is less than 10, so an address with a higher
+  one is logged as an error, as its ID may be another address's, but the IOC
+  still runs;
 - `random`, BAC0's choice between 3056177 and 3057176, which changes every time
   the IOC starts. This is only for testing.
 
