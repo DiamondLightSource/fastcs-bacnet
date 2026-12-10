@@ -181,14 +181,14 @@ repeat what these show (`ActiveDevices`, `InactiveDevices`, `NotResponding`).
 ## `serve`: running the IOC
 
 ```
-fastcs-bacnet serve MAPPING IP_MAPPING [--screens-dir DIR] [--ioc-name NAME] [--log-level LEVEL]
+fastcs-bacnet serve MAPPING IP_MAPPING DEVICE_ID [--screens-dir DIR] [--ioc-name NAME] [--log-level LEVEL]
 ```
 
-For example, to serve the gizmo's objects:
+For example, to serve the gizmo's objects, letting BAC0 pick the IOC's device ID:
 
 ```console
 $ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
-    --screens-dir screens
+    random --screens-dir screens
 ```
 
 Option          | Default         | Meaning
@@ -196,6 +196,13 @@ Option          | Default         | Meaning
 `--screens-dir` | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
 `--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
 `--log-level`   | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
+
+`DEVICE_ID` is the IOC's own BACnet device ID, from 1 to 4194302. It has no
+default, so a production IOC never runs with an ID nobody chose: give it the
+device ID allocated to the IOC on the BMS network. `random` (BAC0's choice,
+between 3056177 and 3057176, changing every time the IOC starts) is only for
+testing. 0 is not allowed, as BAC0 would take it as no ID given and pick a
+random one.
 
 The IOC starts a BACnet client on the machine's network interface and subscribes
 to every object. Devices are started together, but each device is only sent one
@@ -263,7 +270,8 @@ Each release is published as a container image whose entry point is
 $ docker run --rm --network host \
     -v $PWD:/data \
     ghcr.io/diamondlightsource/fastcs-bacnet:<version> \
-    serve /data/gizmo_mapping.csv /data/device_ip_mapping.csv --screens-dir /data/screens
+    serve /data/gizmo_mapping.csv /data/device_ip_mapping.csv random \
+    --screens-dir /data/screens
 ```
 
 In Kubernetes it runs from the `bms-services` repository's `bms-ioc` service, with

@@ -10,7 +10,7 @@ serve: runs the IOC from the mapping file and the Device to IP mapping file
 """
 
 import asyncio
-from argparse import ArgumentParser, Namespace
+from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,6 +21,9 @@ from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.fastcs_bacnet import (
     DEFAULT_IOC_NAME,
     DEFAULT_SCREENS_DIR,
+    MAX_DEVICE_ID,
+    MIN_DEVICE_ID,
+    check_device_id,
     fastcs_bacnet,
 )
 from fastcs_bacnet.core.ip_mapping import parse_ip_mapping_file
@@ -37,6 +40,9 @@ from fastcs_bacnet.core.served_names import check_not_under_ioc_name
 from . import __version__
 
 __all__ = ["main"]
+
+# The device_id value for BAC0 to pick a random BACnet device ID
+RANDOM_DEVICE_ID = "random"
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -83,6 +89,14 @@ def main(args: Sequence[str] | None = None) -> None:
         "the PV named there",
     )
     _add_common_arguments(serve_parser)
+    serve_parser.add_argument(
+        "device_id",
+        type=_device_id,
+        help=f"The IOC's own BACnet device ID, from {MIN_DEVICE_ID} to "
+        f"{MAX_DEVICE_ID}, or '{RANDOM_DEVICE_ID}' for a random one that changes "
+        "every time the IOC starts (for testing only). Required, so it is never "
+        "left at a default",
+    )
     serve_parser.add_argument(
         "--screens-dir",
         type=Path,
@@ -139,6 +153,21 @@ def _add_common_arguments(parser: ArgumentParser) -> None:
         help=f"Log messages at this level and above: one of "
         f"{', '.join(LogLevel)} (default: %(default)s)",
     )
+
+
+def _device_id(value: str) -> int | None:
+    """Parse device_id: a BACnet device ID, or None for RANDOM_DEVICE_ID"""
+    if value.lower() == RANDOM_DEVICE_ID:
+        return None
+    try:
+        device_id = int(value)
+        check_device_id(device_id)
+    except ValueError as e:
+        raise ArgumentTypeError(
+            f"must be a BACnet device ID from {MIN_DEVICE_ID} to {MAX_DEVICE_ID}, "
+            f"or '{RANDOM_DEVICE_ID}', not {value!r}"
+        ) from e
+    return device_id
 
 
 def _generate(arguments: Namespace) -> None:
@@ -201,6 +230,7 @@ def _serve(arguments: Namespace) -> None:
     asyncio.run(
         fastcs_bacnet(
             pv_names_dict(entries),
+            device_id=arguments.device_id,
             screens_dir=arguments.screens_dir,
             ioc_name=arguments.ioc_name,
         )
