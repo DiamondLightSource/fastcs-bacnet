@@ -127,7 +127,7 @@ def main(args: Sequence[str] | None = None) -> None:
         "--ca-network",
         type=_network,
         metavar="NETWORK",
-        help="The network to serve Channel Access on, e.g. 172.23.0.0/16: the "
+        help="The network to serve Channel Access on, e.g. 172.23.240.0/20: the "
         "IOC only listens on this machine's address in it, which must be its only "
         "one there, and only sends beacons to its broadcast address, so sends "
         "nothing on any other network (default: every network)",

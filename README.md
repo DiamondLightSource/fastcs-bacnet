@@ -194,7 +194,7 @@ $ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_i
 Option             | Default         | Meaning
 ---                | ---             | ---
 `--bacnet-network` | default route   | The BACnet network, e.g. `192.168.0.0/16`. BACnet is sent and received on this machine's address in it, which must be its only one there
-`--ca-network`     | every network   | The network to serve Channel Access on, e.g. `172.23.0.0/16`. The IOC sends nothing on any other (see below)
+`--ca-network`     | every network   | The network to serve Channel Access on, e.g. `172.23.240.0/20`. The IOC sends nothing on any other (see below)
 `--screens-dir`    | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
 `--ioc-name`       | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
 `--log-level`      | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
@@ -218,15 +218,17 @@ production IOC never runs with an ID nobody chose. It is one of:
 Without `--bacnet-network`, BAC0 uses the address of the route to the internet
 (the default route). Give it when that is not on the BMS network, as on the
 Kubernetes nodes: in a pod with host networking, the IOC then uses its node's
-address on the BMS network. For example:
+address on the BMS network. For example, on the Controls Development Network
+(172.23.240.0/20), which carries both BACnet and Channel Access:
 
 ```console
 $ fastcs-bacnet serve bms_mapping.csv device_ip_mapping.csv from-ip \
-    --bacnet-network 192.168.0.0/16 --ca-network 172.23.0.0/16
+    --bacnet-network 172.23.240.0/20 --ca-network 172.23.240.0/20
 ```
 
 The IOC logs the device ID and address it runs as, e.g.
-`BACnet device ID 84243 at 192.168.4.243:47808`.
+`BACnet device ID 35103 at 172.23.245.103:47808`. Here it first logs the error
+for the third octet, 245, being over 9. This can be ignored on the Controls Dev network.
 
 By default the IOC's Channel Access server listens on every network, and
 broadcasts its beacons on each. The BMS network must carry nothing but BACnet,
