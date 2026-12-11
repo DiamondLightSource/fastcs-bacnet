@@ -181,7 +181,7 @@ repeat what these show (`ActiveDevices`, `InactiveDevices`, `NotResponding`).
 ## `serve`: running the IOC
 
 ```
-fastcs-bacnet serve MAPPING IP_MAPPING DEVICE_ID [--screens-dir DIR] [--ioc-name NAME] [--log-level LEVEL]
+fastcs-bacnet serve MAPPING IP_MAPPING DEVICE_ID [--bacnet-network NETWORK] [--screens-dir DIR] [--ioc-name NAME] [--log-level LEVEL]
 ```
 
 For example, to serve the gizmo's objects, letting BAC0 pick the IOC's device ID:
@@ -191,18 +191,40 @@ $ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_i
     random --screens-dir screens
 ```
 
-Option          | Default         | Meaning
----             | ---             | ---
-`--screens-dir` | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
-`--ioc-name`    | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
-`--log-level`   | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
+Option             | Default         | Meaning
+---                | ---             | ---
+`--bacnet-network` | default route   | The BACnet network, e.g. `192.168.0.0/16`. BACnet is sent and received on this machine's address in it, which must be its only one there
+`--screens-dir`    | `./screens`     | Where to write the Phoebus screens. Open `index.bob` in it.
+`--ioc-name`       | `SV-BM-SERV-02` | The prefix of the IOC's statistics PVs. Use the same name as for `generate`
+`--log-level`      | `INFO`          | One of `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
 
-`DEVICE_ID` is the IOC's own BACnet device ID, from 1 to 4194302. It has no
-default, so a production IOC never runs with an ID nobody chose: give it the
-device ID allocated to the IOC on the BMS network. `random` (BAC0's choice,
-between 3056177 and 3057176, changing every time the IOC starts) is only for
-testing. 0 is not allowed, as BAC0 would take it as no ID given and pick a
-random one.
+`DEVICE_ID` is the IOC's own BACnet device ID. It has no default, so a
+production IOC never runs with an ID nobody chose. It is one of:
+
+- a number from 1 to 4194302, the device ID allocated to the IOC on the BMS
+  network. 0 is not allowed, as BAC0 would take it as no ID given and pick a
+  random one;
+- `from-ip`, to make it from the IOC's address in `--bacnet-network`, which it
+  needs, by IFM's rule: the last digit of the second and third octets, then all
+  of the fourth. So 192.168.4.243 is 84243. This is for Kubernetes, where the
+  IOC can run on any node, and each node's address has its own ID. Every third
+  octet assigned on the BMS network is less than 10, so an address with a higher
+  one is logged as an error, as its ID may be another address's, but the IOC
+  still runs;
+- `random`, BAC0's choice between 3056177 and 3057176, which changes every time
+  the IOC starts. This is only for testing.
+
+Without `--bacnet-network`, BAC0 uses the address of the route to the internet
+(the default route). Give it when that is not on the BMS network, as on the
+Kubernetes nodes: in a pod with host networking, the IOC then uses its node's
+address on the BMS network. For example:
+
+```console
+$ fastcs-bacnet serve bms_mapping.csv device_ip_mapping.csv from-ip --bacnet-network 192.168.0.0/16
+```
+
+The IOC logs the device ID and address it runs as, e.g.
+`BACnet device ID 84243 at 192.168.4.243:47808`.
 
 The IOC starts a BACnet client on the machine's network interface and subscribes
 to every object. Devices are started together, but each device is only sent one

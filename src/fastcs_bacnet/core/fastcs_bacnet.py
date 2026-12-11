@@ -1,6 +1,9 @@
+from ipaddress import IPv4Interface
 from pathlib import Path
+from typing import cast
 
 from BAC0 import start
+from bacpypes3.pdu import IPv4Address
 from fastcs.controllers import Controller
 from fastcs.launch import FastCS
 from fastcs.logging import logger
@@ -44,6 +47,7 @@ async def fastcs_bacnet(
     pv_names_dict: dict[SubscriptionID, str],
     *,
     device_id: int | None,
+    bacnet_address: IPv4Interface | None = None,
     screens_dir: Path = DEFAULT_SCREENS_DIR,
     ioc_name: str = DEFAULT_IOC_NAME,
 ):
@@ -57,6 +61,9 @@ async def fastcs_bacnet(
     device_id: The IOC's own BACnet device ID, or None for BAC0 to pick a random
         one, which changes every time the IOC starts. Required, so production
         never runs with a random one by mistake
+    bacnet_address: The address, with its netmask, of this machine's interface
+        on the BACnet network, which BACnet is sent and received on. None for
+        BAC0's choice, the address of the default route
     screens_dir: The directory the generated Phoebus screens are written to
     ioc_name: The IOC's name, a device name in the DLS naming convention. Its
         statistics PVs are served as <ioc_name>:STATS:..., so no PV in
@@ -85,9 +92,16 @@ async def fastcs_bacnet(
 
     subscriptions = list(pv_names_dict.keys())
 
-    async with start(deviceId=device_id) as bac0:
+    # BAC0 takes the address as <ip>/<prefix length>
+    ip = None if bacnet_address is None else bacnet_address.with_prefixlen
+    async with start(ip=ip, deviceId=device_id) as bac0:
+        # BAC0 runs on an IPv4 address, which bacpypes3's Address metaclass makes
+        # an IPv4Address that pyright cannot follow
+        host, port = cast(IPv4Address, bac0.localIPAddr).addrTuple
         logger.info(
-            f"BACnet device ID {bac0.Boid}" + (" (random)" if device_id is None else "")
+            f"BACnet device ID {bac0.Boid}"
+            + (" (random)" if device_id is None else "")
+            + f" at {host}:{port}"
         )
         bacnet_client = BacnetClient(bac0, initial_subscriptions=subscriptions)
         gui_options = EpicsGUIOptions(output_dir=screens_dir, title="BMS GUIs")
