@@ -1,12 +1,15 @@
 import asyncio
 import copy
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import BAC0
 import pytest
+from BAC0.scripts.Lite import Lite
 from bacpypes3.primitivedata import PropertyIdentifier
 from fastcs.logging import LogLevel, configure_logging, intercept_std_logger, logger
 
@@ -69,6 +72,28 @@ def ca_server_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in CA_SERVER_VARIABLES:
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+
+
+# How long BAC0 may take to start or stop: both wait, without a limit, for its
+# application to change state
+BAC0_TIMEOUT = 10.0
+
+
+@asynccontextmanager
+async def bac0_client(**kwargs: Any) -> AsyncGenerator[Lite]:
+    """BAC0.start(**kwargs) as a context manager, failing rather than hanging
+    if starting or stopping it takes longer than BAC0_TIMEOUT"""
+    bac0 = BAC0.start(**kwargs)
+    async with asyncio.timeout(BAC0_TIMEOUT):
+        await bac0.__aenter__()
+    try:
+        yield bac0
+    except BaseException as e:
+        async with asyncio.timeout(BAC0_TIMEOUT):
+            await bac0.__aexit__(type(e), e, e.__traceback__)
+        raise
+    async with asyncio.timeout(BAC0_TIMEOUT):
+        await bac0.__aexit__(None, None, None)
 
 
 @pytest.fixture

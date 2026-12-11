@@ -3,7 +3,6 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from BAC0 import start
 from bacpypes3.primitivedata import PropertyIdentifier
 from pytest import LogCaptureFixture, approx
 
@@ -17,8 +16,13 @@ from tests.conftest import (
     BACNET_SERVER_IP,
     DeviceData,
     ObjectData,
+    bac0_client,
     create_bacnet_server,
 )
+
+# Longer than starting the subscriptions can take: the client waits up to its
+# default initial_update_timeout, 30 s, for each device's first updates
+START_TIMEOUT = 40.0
 
 
 async def test_subscribing_to_non_existent_device(
@@ -36,12 +40,12 @@ async def test_subscribing_to_non_existent_device(
         ObjectIdentifier(object_type, object_instance),
     )
 
-    async with start(json_file=bac0_config_reduce_apdu_retries) as bac0:
+    async with bac0_client(json_file=bac0_config_reduce_apdu_retries) as bac0:
         bacnet_client = BacnetClient(
             bac0,
             initial_subscriptions=[fake_subscription],
         )
-        await bacnet_client.start_subscriptions()
+        await asyncio.wait_for(bacnet_client.start_subscriptions(), START_TIMEOUT)
         # While the timeout does happen a quicker than this, loguru seems to need a
         # few seconds to collect the log messages
         await asyncio.sleep(5)
@@ -86,7 +90,7 @@ async def test_responding_to_device_starting(
         [ObjectData(object_type, object_instance, object_value, "ABC-123")],
     )
 
-    async with start(json_file=bac0_config_reduce_apdu_retries) as bac0:
+    async with bac0_client(json_file=bac0_config_reduce_apdu_retries) as bac0:
         bacnet_client = BacnetClient(
             bac0, initial_subscriptions=[subscription], subscription_lifetime=5
         )
@@ -99,7 +103,7 @@ async def test_responding_to_device_starting(
         bacnet_client.get_subscription(subscription).cov_callback_holder.add(
             record_present_value
         )
-        await bacnet_client.start_subscriptions()
+        await asyncio.wait_for(bacnet_client.start_subscriptions(), START_TIMEOUT)
         await asyncio.sleep(5)  # Ensure initial attempt to subscribe fails
 
         # TODO: The creation of this server should emit an I-Am message, but as of issue

@@ -111,7 +111,9 @@ def serve(
 
 def test_cli_version():
     cmd = [sys.executable, "-m", "fastcs_bacnet", "--version"]
-    assert subprocess.check_output(cmd).decode().strip() == __version__
+    # Longer than importing the package takes, even on a slow machine
+    output = subprocess.check_output(cmd, timeout=60)
+    assert output.decode().strip() == __version__
 
 
 def test_cli_requires_a_command(capsys):
