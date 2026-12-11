@@ -41,6 +41,9 @@ from tests.conftest import PRESENT_VALUE
 # Long enough that a responsive subscription never hits it, short enough to keep
 # the tests quick
 TIMEOUT = 0.2
+# Far longer than starting the subscriptions takes in these tests, so only a
+# hang reaches it, failing the test rather than leaving it waiting
+START_TIMEOUT = 5.0
 
 DEVICE_A = IPv4SocketAddress("10.0.0.1", 47808, 1)
 DEVICE_B = IPv4SocketAddress("10.0.0.2", 47808, 2)
@@ -170,11 +173,9 @@ async def test_silent_subscription_does_not_block_the_device(
 async def test_late_update_makes_silent_subscription_active(scripted_starts):
     silent = subscription_id(DEVICE_A, 0)
     client = make_client(scripted_starts, {silent: SILENT})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
-    await client.get_subscription(silent).cov_callback_holder.run_callbacks(
-        PRESENT_VALUE, 1.0
-    )
+    await update_from(client, silent)
 
     assert statuses(client) == {silent: SubscriptionStatus.ACTIVE}
 
@@ -203,12 +204,15 @@ async def test_unreachable_device_is_retried_in_full(scripted_starts):
     client = make_client(
         scripted_starts, {first: NO_RESPONSE} | dict.fromkeys(others, RESPONDS)
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
     # The device comes back, then sends an I-Am
     scripted_starts.behaviours[first] = RESPONDS
     (device,) = client.get_devices()
-    await device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+    await asyncio.wait_for(
+        device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE),
+        START_TIMEOUT,
+    )
 
     assert scripted_starts.started == [first, first, *others]
     assert set(statuses(client).values()) == {SubscriptionStatus.ACTIVE}
@@ -293,8 +297,11 @@ async def wait_until(condition: Callable[[], bool], timeout: float):
 
 async def update_from(client: BacnetClient, subscription_id: SubscriptionID):
     """A CoV update arriving for a subscription"""
-    await client.get_subscription(subscription_id).cov_callback_holder.run_callbacks(
-        PRESENT_VALUE, 1.0
+    await asyncio.wait_for(
+        client.get_subscription(subscription_id).cov_callback_holder.run_callbacks(
+            PRESENT_VALUE, 1.0
+        ),
+        START_TIMEOUT,
     )
 
 
@@ -302,7 +309,7 @@ async def test_updates_do_not_wait_for_retries(scripted_starts, retry_intervals)
     responsive = subscription_id(DEVICE_A, 0)
     silent = subscription_id(DEVICE_A, 1)
     client = make_client(scripted_starts, {responsive: RESPONDS, silent: RESPONDS})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     await asyncio.sleep(RETRY_INTERVAL)
 
     # Its renewal fails, so it is retried, but the device then sends no update
@@ -325,7 +332,7 @@ async def test_unreachable_subscriptions_are_retried_when_device_heard_from(
     client = make_client(
         scripted_starts, {responsive: RESPONDS, renewal_fails: RESPONDS}
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     client.get_subscription(renewal_fails)._on_failed_subscription(False)
 
     await update_from(client, responsive)
@@ -341,7 +348,7 @@ async def test_retries_are_rate_limited(scripted_starts, retry_intervals):
     client = make_client(
         scripted_starts, {responsive: RESPONDS, unreachable: NO_RESPONSE}
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     await asyncio.sleep(RETRY_INTERVAL)
     starts_before = scripted_starts.started.count(unreachable)
 
@@ -363,7 +370,7 @@ async def test_refused_subscriptions_are_retried_after_backoff(
     rejected = subscription_id(DEVICE_A, 0)
     responsive = subscription_id(DEVICE_A, 1)
     client = make_client(scripted_starts, {rejected: REJECTED, responsive: RESPONDS})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
     # Updates from the device do not retry it
     for _ in range(3):
@@ -381,12 +388,15 @@ async def test_iam_retries_refused_subscriptions(scripted_starts, retry_interval
     rejected = subscription_id(DEVICE_A, 0)
     responsive = subscription_id(DEVICE_A, 1)
     client = make_client(scripted_starts, {rejected: REJECTED, responsive: RESPONDS})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
     # A restarted device may now have the object
     scripted_starts.behaviours[rejected] = RESPONDS
     (device,) = client.get_devices()
-    await device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+    await asyncio.wait_for(
+        device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE),
+        START_TIMEOUT,
+    )
 
     assert statuses(client)[rejected] == SubscriptionStatus.ACTIVE
 
@@ -415,7 +425,7 @@ async def test_device_statistics(scripted_starts, retry_intervals):
             not_tried: RESPONDS,
         },
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     client.get_subscription(renewal_fails)._on_failed_subscription(False)
 
     reasons = {
@@ -465,7 +475,7 @@ async def test_device_statistics_error_does_not_stop_other_devices(
             subscription_id(DEVICE_B, 0): RESPONDS,
         },
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     statistics = StatisticsController(client)
     await statistics.initialise()
     device_a = statistics._device_statistics[DEVICE_A.device_instance]
@@ -536,7 +546,7 @@ async def test_retries_continue_after_an_error(
     client = make_client(
         scripted_starts, {responsive: RESPONDS, renewal_fails: RESPONDS}
     )
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
     # The next retry pass fails unexpectedly
     (device,) = client.get_devices()
@@ -605,7 +615,7 @@ async def deliver_iam(
 ) -> IAmRequest:
     """An I-Am arriving at the application, as BACpypes3 hands it on"""
     apdu = make_iam(device, device_instance)
-    await fake_app(client).do_IAmRequest(apdu)
+    await asyncio.wait_for(fake_app(client).do_IAmRequest(apdu), START_TIMEOUT)
     return apdu
 
 
@@ -684,7 +694,7 @@ async def test_iam_restarts_inactive_subscriptions(scripted_starts, monkeypatch)
     monkeypatch.setattr(device_subscription, "REFUSED_RETRY_INTERVAL", 3600)
     unreachable = subscription_id(DEVICE_A, 0)
     client = make_client(scripted_starts, {unreachable: NO_RESPONSE})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     assert statuses(client)[unreachable] == SubscriptionStatus.INACTIVE
 
     # The device has come back, and its I-Am restarts the subscription
@@ -730,7 +740,7 @@ async def test_iam_renews_active_subscriptions(
     unreachable = subscription_id(DEVICE_A, 3)
     behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
     client = make_client(scripted_starts, behaviours)
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     # Let the retry on hearing from the device during startup pass
     await asyncio.sleep(0.1)
     starts = scripted_starts.started.count(unreachable)
@@ -758,7 +768,7 @@ async def test_iam_renewal_stops_if_the_device_does_not_respond(
     unreachable = subscription_id(DEVICE_A, 3)
     behaviours = dict.fromkeys(active, RESPONDS) | {unreachable: NO_RESPONSE}
     client = make_client(scripted_starts, behaviours)
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     await asyncio.sleep(0.1)
     starts = scripted_starts.started.count(unreachable)
     renewals.no_response.add(active[1])
@@ -782,7 +792,7 @@ async def test_iams_handled_at_most_once_per_interval(
     monkeypatch.setattr(device_subscription, "IAM_INTERVAL", interval)
     active = subscription_id(DEVICE_A, 0)
     client = make_client(scripted_starts, {active: RESPONDS})
-    await client.start_subscriptions()
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
 
     for _ in range(3):
         await deliver_iam(client)

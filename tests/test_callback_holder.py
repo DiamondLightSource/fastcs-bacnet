@@ -6,6 +6,10 @@ import pytest
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallbackHolder
 from tests.conftest import PRESENT_VALUE
 
+# Far longer than running these callbacks takes, so a callback left waiting
+# fails the test rather than hanging it
+RUN_TIMEOUT = 5.0
+
 
 class CallbackError(Exception):
     pass
@@ -33,7 +37,7 @@ async def test_failing_callbacks_do_not_affect_the_others(loguru_caplog):
     for callback in [failing_sync, working_sync, failing_async, slow_async]:
         holder.add(callback)
 
-    await holder.run_callbacks(PRESENT_VALUE, 1.5)
+    await asyncio.wait_for(holder.run_callbacks(PRESENT_VALUE, 1.5), RUN_TIMEOUT)
 
     assert sorted(calls) == ["async present-value 1.5", "sync present-value 1.5"]
     assert "Error raised in CoV sync callback" in loguru_caplog.text
@@ -54,7 +58,7 @@ async def test_async_callbacks_run_concurrently():
     holder.add(waits_for_the_other)
     holder.add(starts)
 
-    await holder.run_callbacks(PRESENT_VALUE, 1.0)
+    await asyncio.wait_for(holder.run_callbacks(PRESENT_VALUE, 1.0), RUN_TIMEOUT)
 
 
 async def test_cancelling_run_callbacks_cancels_the_callbacks():
@@ -74,7 +78,8 @@ async def test_cancelling_run_callbacks_cancels_the_callbacks():
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        async with asyncio.timeout(RUN_TIMEOUT):
+            await task
     assert cancelled.is_set()
 
 
@@ -91,4 +96,4 @@ async def test_errors_that_are_not_exceptions_are_not_caught():
     holder.add(fatal)
 
     with pytest.raises(FatalError):
-        await holder.run_callbacks(PRESENT_VALUE, 1.0)
+        await asyncio.wait_for(holder.run_callbacks(PRESENT_VALUE, 1.0), RUN_TIMEOUT)

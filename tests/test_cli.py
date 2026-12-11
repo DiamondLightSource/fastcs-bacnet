@@ -1,5 +1,6 @@
 # Tests for the command line: generate, run by hand to add IFM's new objects to
 # the mapping file, and serve, which runs the IOC from the mapping file alone
+import os
 import subprocess
 import sys
 from ipaddress import IPv4Interface
@@ -13,12 +14,13 @@ from fastcs.logging import LogLevel
 from fastcs_bacnet import __version__
 from fastcs_bacnet.__main__ import main
 from fastcs_bacnet.core.archiver import statistics_pvs
-from fastcs_bacnet.core.bacnet_address import BacnetAddressError
 from fastcs_bacnet.core.ede_parser import DuplicatePvNameError, KnownObjectError
 from fastcs_bacnet.core.fastcs_bacnet import DEFAULT_IOC_NAME, DEFAULT_SCREENS_DIR
 from fastcs_bacnet.core.ip_mapping import IpMappingError
+from fastcs_bacnet.core.local_address import LocalAddressError
 from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
 from fastcs_bacnet.core.served_names import IocNameClashError
+from tests.conftest import CA_SERVER_VARIABLES
 from tests.test_ede_parser import EDE_FILE, EXAMPLE_DEVICE
 
 IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
@@ -109,7 +111,9 @@ def serve(
 
 def test_cli_version():
     cmd = [sys.executable, "-m", "fastcs_bacnet", "--version"]
-    assert subprocess.check_output(cmd).decode().strip() == __version__
+    # Longer than importing the package takes, even on a slow machine
+    output = subprocess.check_output(cmd, timeout=60)
+    assert output.decode().strip() == __version__
 
 
 def test_cli_requires_a_command(capsys):
@@ -457,8 +461,52 @@ def test_serve_rejects_invalid_bacnet_networks(capsys, network: str):
 
 def test_serve_needs_an_address_in_the_bacnet_network(tmp_path: Path):
     # TEST-NET-1, reserved for documentation, so never this machine's
-    with pytest.raises(BacnetAddressError, match="192.0.2.0/24, found none"):
+    with pytest.raises(
+        LocalAddressError, match="BACnet network 192.0.2.0/24, found none"
+    ):
         serve(*write_one_object(tmp_path), "--bacnet-network", "192.0.2.0/24")
+
+
+@pytest.mark.usefixtures("ca_server_variables")
+def test_serve_keeps_channel_access_to_the_ca_network(tmp_path: Path):
+    # Every machine has the loopback address, 127.0.0.1/8
+    ioc = serve(*write_one_object(tmp_path), "--ca-network", "127.0.0.0/8")
+
+    ioc.assert_called_once()
+    assert {name: os.environ.get(name) for name in CA_SERVER_VARIABLES} == {
+        "EPICS_CAS_INTF_ADDR_LIST": "127.0.0.1",
+        "EPICS_CAS_AUTO_BEACON_ADDR_LIST": "NO",
+        "EPICS_CAS_BEACON_ADDR_LIST": "127.255.255.255",
+    }
+
+
+@pytest.mark.usefixtures("ca_server_variables")
+def test_serve_without_a_ca_network_leaves_channel_access_alone(tmp_path: Path):
+    serve(*write_one_object(tmp_path))
+
+    assert {
+        name: os.environ.get(name) for name in CA_SERVER_VARIABLES
+    } == dict.fromkeys(CA_SERVER_VARIABLES)
+
+
+@pytest.mark.usefixtures("ca_server_variables")
+def test_serve_needs_an_address_in_the_ca_network(tmp_path: Path):
+    """Nothing is started, or changed, without the address"""
+    with pytest.raises(
+        LocalAddressError, match="Channel Access network 192.0.2.0/24, found none"
+    ):
+        serve(*write_one_object(tmp_path), "--ca-network", "192.0.2.0/24")
+
+    assert {
+        name: os.environ.get(name) for name in CA_SERVER_VARIABLES
+    } == dict.fromkeys(CA_SERVER_VARIABLES)
+
+
+def test_serve_rejects_invalid_ca_networks(capsys):
+    with pytest.raises(SystemExit):
+        main(["serve", "mapping.csv", "ip_map.csv", "random", "--ca-network", "x"])
+
+    assert "--ca-network: must be an IPv4 network" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

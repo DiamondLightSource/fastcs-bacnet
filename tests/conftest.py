@@ -1,12 +1,15 @@
 import asyncio
 import copy
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import BAC0
 import pytest
+from BAC0.scripts.Lite import Lite
 from bacpypes3.primitivedata import PropertyIdentifier
 from fastcs.logging import LogLevel, configure_logging, intercept_std_logger, logger
 
@@ -49,6 +52,48 @@ def loguru_caplog(caplog):
     handler_id = logger.add(caplog.handler, format="{message}", level="DEBUG")
     yield caplog
     logger.remove(handler_id)
+
+
+# The variables serve --ca-network sets for this process
+CA_SERVER_VARIABLES = [
+    "EPICS_CAS_INTF_ADDR_LIST",
+    "EPICS_CAS_AUTO_BEACON_ADDR_LIST",
+    "EPICS_CAS_BEACON_ADDR_LIST",
+]
+
+
+@pytest.fixture
+def ca_server_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start with the CA server's variables unset, and put them back afterwards.
+
+    Set each before deleting it: monkeypatch.delenv records nothing to undo for
+    a variable that is not set, so one the test then set would be left set, and
+    would restrict the IOC of a later test in this process"""
+    for name in CA_SERVER_VARIABLES:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+# How long BAC0 may take to start or stop: both wait, without a limit, for its
+# application to change state
+BAC0_TIMEOUT = 10.0
+
+
+@asynccontextmanager
+async def bac0_client(**kwargs: Any) -> AsyncGenerator[Lite]:
+    """BAC0.start(**kwargs) as a context manager, failing rather than hanging
+    if starting or stopping it takes longer than BAC0_TIMEOUT"""
+    bac0 = BAC0.start(**kwargs)
+    async with asyncio.timeout(BAC0_TIMEOUT):
+        await bac0.__aenter__()
+    try:
+        yield bac0
+    except BaseException as e:
+        async with asyncio.timeout(BAC0_TIMEOUT):
+            await bac0.__aexit__(type(e), e, e.__traceback__)
+        raise
+    async with asyncio.timeout(BAC0_TIMEOUT):
+        await bac0.__aexit__(None, None, None)
 
 
 @pytest.fixture

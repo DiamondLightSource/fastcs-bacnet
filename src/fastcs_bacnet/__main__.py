@@ -19,7 +19,8 @@ from pathlib import Path
 from fastcs.logging import LogLevel, configure_logging, logger
 
 from fastcs_bacnet.core.archiver import write_archiver_group
-from fastcs_bacnet.core.bacnet_address import device_id_from_ip, find_bacnet_address
+from fastcs_bacnet.core.bacnet_address import device_id_from_ip
+from fastcs_bacnet.core.ca_server import restrict_ca_server
 from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.fastcs_bacnet import (
     DEFAULT_IOC_NAME,
@@ -30,6 +31,7 @@ from fastcs_bacnet.core.fastcs_bacnet import (
     fastcs_bacnet,
 )
 from fastcs_bacnet.core.ip_mapping import parse_ip_mapping_file
+from fastcs_bacnet.core.local_address import find_local_address
 from fastcs_bacnet.core.pv_mapping import (
     PvMappingEntry,
     check_mapping_file_path,
@@ -122,6 +124,15 @@ def main(args: Sequence[str] | None = None) -> None:
         "there (default: the address of the default route)",
     )
     serve_parser.add_argument(
+        "--ca-network",
+        type=_network,
+        metavar="NETWORK",
+        help="The network to serve Channel Access on, e.g. 172.23.0.0/16: the "
+        "IOC only listens on this machine's address in it, which must be its only "
+        "one there, and only sends beacons to its broadcast address, so sends "
+        "nothing on any other network (default: every network)",
+    )
+    serve_parser.add_argument(
         "--screens-dir",
         type=Path,
         default=DEFAULT_SCREENS_DIR,
@@ -205,7 +216,7 @@ def _device_id(value: str) -> int | DeviceIdSource:
 
 
 def _network(value: str) -> IPv4Network:
-    """Parse --bacnet-network: an IPv4 network, such as 192.168.0.0/16"""
+    """Parse a network argument: an IPv4 network, such as 192.168.0.0/16"""
     try:
         return IPv4Network(value)
     except ValueError as e:
@@ -271,11 +282,16 @@ def _serve(arguments: Namespace) -> None:
     entries = read_pv_mapping(arguments.mapping, ip_mapping)
     logger.info(f"Serving {len(entries)} PVs from {arguments.mapping}")
 
+    # Find both addresses before starting anything, so a missing one stops it
     bacnet_address = None
     if arguments.bacnet_network is not None:
-        bacnet_address = find_bacnet_address(arguments.bacnet_network)
+        bacnet_address = find_local_address(arguments.bacnet_network, "BACnet network")
         logger.info(
             f"Using BACnet address {bacnet_address} in {arguments.bacnet_network}"
+        )
+    if arguments.ca_network is not None:
+        restrict_ca_server(
+            find_local_address(arguments.ca_network, "Channel Access network")
         )
 
     given: int | DeviceIdSource = arguments.device_id

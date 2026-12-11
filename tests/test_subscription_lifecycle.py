@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from BAC0 import start
 from bacpypes3.apdu import AbortPDU, AbortReason
 from bacpypes3.pdu import Address
 from bacpypes3.primitivedata import PropertyIdentifier
@@ -38,6 +37,7 @@ from tests.conftest import (
     BACNET_SERVER_IP,
     DeviceData,
     ObjectData,
+    bac0_client,
     create_bacnet_server,
 )
 from tests.dummy.BAC0.device import Device
@@ -50,6 +50,11 @@ LIFETIME = 5
 LONG_LIFETIME = 3600
 # The port BAC0 gives the client by default
 CLIENT_PORT = 47808
+# How long the client waits for an object's first update when subscribing
+INITIAL_UPDATE_TIMEOUT = 5
+# Longer than (re)starting the subscription can take, so a test fails rather
+# than hangs
+START_TIMEOUT = 3 * INITIAL_UPDATE_TIMEOUT
 
 
 @dataclass
@@ -101,7 +106,10 @@ async def deliveries_of(setup: Setup, value: float, wait: float = 0.5) -> int:
 
 
 async def restart_as_on_iam(setup: Setup):
-    await setup.device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE)
+    await asyncio.wait_for(
+        setup.device._start_subscriptions_from_state(SubscriptionStatus.INACTIVE),
+        START_TIMEOUT,
+    )
     await wait_until(
         lambda: setup.subscription.get_status() == SubscriptionStatus.ACTIVE,
         5,
@@ -134,14 +142,14 @@ async def setup(
     server = make_server(port)
 
     # No APDU retries, so a request to a missing device fails after one timeout
-    async with start(
+    async with bac0_client(
         ip=BACNET_SERVER_IP, json_file=str(bac0_config_reduce_apdu_retries)
     ) as bac0:
         client = BacnetClient(
             bac0,
             initial_subscriptions=[subscription_id],
             subscription_lifetime=lifetime,
-            initial_update_timeout=5,
+            initial_update_timeout=INITIAL_UPDATE_TIMEOUT,
         )
         (device,) = client.get_devices()
         setup = Setup(
@@ -193,7 +201,7 @@ def lose_renewal_acknowledgement(monkeypatch) -> Callable[[float], None]:
 
 
 async def start_and_check(setup: Setup):
-    await setup.client.start_subscriptions()
+    await asyncio.wait_for(setup.client.start_subscriptions(), START_TIMEOUT)
     assert setup.subscription.get_status() == SubscriptionStatus.ACTIVE
     assert await deliveries_of(setup, 2.0) == 1
 
@@ -269,7 +277,7 @@ async def test_unexpected_exception_marks_subscription_failed(
         SubscriptionContextManager, "refresh_subscription", refresh_subscription
     )
 
-    await setup.client.start_subscriptions()
+    await asyncio.wait_for(setup.client.start_subscriptions(), START_TIMEOUT)
 
     assert setup.failures == [True]
     assert setup.subscription.get_status() == SubscriptionStatus.INACTIVE

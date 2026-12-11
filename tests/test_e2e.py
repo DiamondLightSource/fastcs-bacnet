@@ -25,6 +25,12 @@ IOC_DEVICE_ID = 1234
 # The IOC's own address in the BACnet network, the dummy devices' (127.0.0.1),
 # not the default route's
 IOC_BACNET_ADDRESS = IPv4Interface("127.0.0.1/8")
+# How long a caget may wait, so a PV that is not served fails the test rather
+# than waiting forever. The first is longer, as the IOC is still starting.
+IOC_START_TIMEOUT = 30.0
+CAGET_TIMEOUT = 5.0
+# How long the IOC may take to stop once cancelled
+IOC_STOP_TIMEOUT = 10.0
 
 
 # PV names FastCS cannot serve as they are, for the first device's first objects,
@@ -87,7 +93,8 @@ async def fastcs_application(
     )
     yield
     task.cancel()
-    await task
+    async with asyncio.timeout(IOC_STOP_TIMEOUT):
+        await task
 
 
 async def wait_for_pv_value(
@@ -139,7 +146,7 @@ async def test_all_object_creation_subscription(
 
     for device in device_data:
         for object in device.object_data:
-            val = await aioca.caget(object.pv)
+            val = await aioca.caget(object.pv, timeout=IOC_START_TIMEOUT)
             assert val == object.expected_value, (
                 f"Did not find expected value for device {device.device_name} "
                 f"object {object}"
@@ -160,7 +167,10 @@ async def test_all_object_creation_subscription(
     }
     screen = (screens_dir / "SV-BM-TEST-01.bob").read_text()
     for key, (_, served_name) in UNSERVABLE_PV_NAMES.items():
-        assert await aioca.caget(served_name) == objects[key].expected_value
+        assert (
+            await aioca.caget(served_name, timeout=CAGET_TIMEOUT)
+            == objects[key].expected_value
+        )
         assert f"<pv_name>{served_name}</pv_name>" in screen
 
     # Test the StatisticsController PVs
@@ -186,14 +196,20 @@ async def test_all_object_creation_subscription(
         await wait_for_pv_value(f"{prefix}:CountNotResponding", 0)
         # Long strings are character arrays, so ask for them as strings
         not_responding = await aioca.caget(
-            f"{prefix}:NotResponding", datatype=aioca.DBR_CHAR_STR
+            f"{prefix}:NotResponding",
+            datatype=aioca.DBR_CHAR_STR,
+            timeout=CAGET_TIMEOUT,
         )
         assert not_responding == ""
         last_contact = await aioca.caget(
-            f"{prefix}:LastContact", datatype=aioca.DBR_CHAR_STR
+            f"{prefix}:LastContact",
+            datatype=aioca.DBR_CHAR_STR,
+            timeout=CAGET_TIMEOUT,
         )
         assert last_contact not in ("", "never")
-        seconds_since_contact = await aioca.caget(f"{prefix}:SecondsSinceContact")
+        seconds_since_contact = await aioca.caget(
+            f"{prefix}:SecondsSinceContact", timeout=CAGET_TIMEOUT
+        )
         assert isinstance(seconds_since_contact, float)
         assert seconds_since_contact < 30
 
@@ -202,7 +218,7 @@ async def test_all_object_creation_subscription(
     for pv_name, _ in statistics_pvs(
         IOC_NAME, [device.device_id for device in device_data]
     ):
-        await aioca.caget(pv_name, timeout=5)
+        await aioca.caget(pv_name, timeout=CAGET_TIMEOUT)
 
 
 async def test_pv_names_under_the_ioc_name_are_rejected():

@@ -1,3 +1,5 @@
+import asyncio
+
 import BAC0
 
 from tests.dummy.BAC0.bacnet_object import AnalogOutputObject, BacnetObject
@@ -15,6 +17,9 @@ from tests.dummy.generic.device_variables.puppet_variable.puppet_variable import
     PuppetVariable,
 )
 from tests.dummy.generic.device_variables.random_variable import RandomVariable
+
+# How long stopping a device may take, so a test fails rather than hangs
+DISCONNECT_TIMEOUT = 10.0
 
 
 class Device:
@@ -170,7 +175,8 @@ class Device:
         )
 
     async def disconnect(self):
-        await self._bac0_device.disconnect()
+        async with asyncio.timeout(DISCONNECT_TIMEOUT):
+            await self._bac0_device.disconnect()
 
     # TODO: add methods to get necessary class properties
     # remember to copy lists and thier objects so they cant be manipulated
