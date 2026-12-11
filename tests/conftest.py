@@ -51,6 +51,26 @@ def loguru_caplog(caplog):
     logger.remove(handler_id)
 
 
+# The variables serve --ca-network sets for this process
+CA_SERVER_VARIABLES = [
+    "EPICS_CAS_INTF_ADDR_LIST",
+    "EPICS_CAS_AUTO_BEACON_ADDR_LIST",
+    "EPICS_CAS_BEACON_ADDR_LIST",
+]
+
+
+@pytest.fixture
+def ca_server_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start with the CA server's variables unset, and put them back afterwards.
+
+    Set each before deleting it: monkeypatch.delenv records nothing to undo for
+    a variable that is not set, so one the test then set would be left set, and
+    would restrict the IOC of a later test in this process"""
+    for name in CA_SERVER_VARIABLES:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def bac0_config_reduce_apdu_retries(tmp_path: Path) -> Path:
     """Create BAC0 config file with reduced number of APDU retries"""

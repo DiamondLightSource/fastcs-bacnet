@@ -15,13 +15,6 @@ NODE_ENVIRONMENT = {
 }
 
 
-@pytest.fixture
-def epics_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start with none of the variables set, and put them back afterwards"""
-    for name in NODE_ENVIRONMENT:
-        monkeypatch.delenv(name, raising=False)
-
-
 def test_ca_server_environment():
     assert ca_server_environment(NODE_ADDRESS) == NODE_ENVIRONMENT
 
@@ -41,7 +34,7 @@ def test_ca_server_environment_beacons_to_the_network_broadcast_address():
     )
 
 
-@pytest.mark.usefixtures("epics_environment")
+@pytest.mark.usefixtures("ca_server_variables")
 def test_restrict_ca_server(loguru_caplog: pytest.LogCaptureFixture):
     restrict_ca_server(NODE_ADDRESS)
 
@@ -53,7 +46,7 @@ def test_restrict_ca_server(loguru_caplog: pytest.LogCaptureFixture):
     )
 
 
-@pytest.mark.usefixtures("epics_environment")
+@pytest.mark.usefixtures("ca_server_variables")
 def test_restrict_ca_server_replaces_other_settings(
     monkeypatch: pytest.MonkeyPatch, loguru_caplog: pytest.LogCaptureFixture
 ):

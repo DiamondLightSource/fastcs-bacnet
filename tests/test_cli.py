@@ -20,6 +20,7 @@ from fastcs_bacnet.core.ip_mapping import IpMappingError
 from fastcs_bacnet.core.local_address import LocalAddressError
 from fastcs_bacnet.core.pv_mapping import MAPPING_SHEET_NAME
 from fastcs_bacnet.core.served_names import IocNameClashError
+from tests.conftest import CA_SERVER_VARIABLES
 from tests.test_ede_parser import EDE_FILE, EXAMPLE_DEVICE
 
 IP_MAPPING_FILE = EDE_FILE.parent / "device_ip_mapping.csv"
@@ -462,21 +463,6 @@ def test_serve_needs_an_address_in_the_bacnet_network(tmp_path: Path):
         LocalAddressError, match="BACnet network 192.0.2.0/24, found none"
     ):
         serve(*write_one_object(tmp_path), "--bacnet-network", "192.0.2.0/24")
-
-
-CA_SERVER_VARIABLES = [
-    "EPICS_CAS_INTF_ADDR_LIST",
-    "EPICS_CAS_AUTO_BEACON_ADDR_LIST",
-    "EPICS_CAS_BEACON_ADDR_LIST",
-]
-
-
-@pytest.fixture
-def ca_server_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start with the CA server's variables unset, and put them back afterwards,
-    as serve sets them for this process"""
-    for name in CA_SERVER_VARIABLES:
-        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.mark.usefixtures("ca_server_variables")
