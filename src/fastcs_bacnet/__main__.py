@@ -30,7 +30,10 @@ from fastcs_bacnet.core.fastcs_bacnet import (
     check_device_id,
     fastcs_bacnet,
 )
-from fastcs_bacnet.core.ip_mapping import parse_ip_mapping_file
+from fastcs_bacnet.core.ip_mapping import (
+    parse_device_descriptions,
+    parse_ip_mapping_file,
+)
 from fastcs_bacnet.core.local_address import find_local_address
 from fastcs_bacnet.core.pv_mapping import (
     PvMappingEntry,
@@ -236,7 +239,12 @@ def _generate(arguments: Namespace) -> None:
     else:
         logger.warning(f"Mapping file {mapping} does not exist, so starting a new one")
 
-    new = parse_ede(arguments.ede_file_path, ip_mapping, existing)
+    new = parse_ede(
+        arguments.ede_file_path,
+        ip_mapping,
+        existing,
+        parse_device_descriptions(arguments.ip_mapping),
+    )
     entries = [*existing, *new]
     # serve would refuse to start, so stop before writing anything
     check_not_under_ioc_name((entry.pv_name for entry in entries), arguments.ioc_name)

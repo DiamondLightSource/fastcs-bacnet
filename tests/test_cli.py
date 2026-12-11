@@ -55,8 +55,8 @@ def read_mapping(path: Path) -> list[list]:
 def write_ip_mapping(tmp_path: Path, *devices: int) -> Path:
     path = tmp_path / "ip_map.csv"
     path.write_text(
-        "device,ip\n"
-        + "".join(f"{device},10.0.0.{device % 250}\n" for device in devices)
+        "device,ip,description\n"
+        + "".join(f"{device},10.0.0.{device % 250},\n" for device in devices)
     )
     return path
 
@@ -150,6 +150,18 @@ def test_generate_adds_new_objects_to_the_mapping_file(tmp_path: Path):
         [EXAMPLE_DEVICE, "Gizmo", 0, 99, "IO_B", "Temp", "SV-BM-EHAHU-10:GF:GIZ:TEMP"],
         *[[*row[:1], "Gizmo", *row[2:]] for row in EXAMPLE_ROWS[1:]],
     ]
+
+
+def test_generate_gives_new_devices_their_description_from_the_ip_mapping(
+    tmp_path: Path,
+):
+    path = tmp_path / "mapping.csv"
+    ip_mapping = tmp_path / "ip_map.csv"
+    ip_mapping.write_text(f"device,ip,description\n{EXAMPLE_DEVICE},10.0.0.1,Gizmo\n")
+
+    generate(path, ip_mapping)
+
+    assert read_mapping(path) == [[*row[:1], "Gizmo", *row[2:]] for row in EXAMPLE_ROWS]
 
 
 def test_generate_reports_the_new_objects(tmp_path: Path, loguru_caplog):

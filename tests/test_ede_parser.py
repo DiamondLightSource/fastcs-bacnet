@@ -1,3 +1,4 @@
+import dataclasses
 import re
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from fastcs_bacnet.core.ede_parser import (
 from fastcs_bacnet.core.ip_mapping import (
     BACNET_PORT,
     IpMappingError,
+    parse_device_descriptions,
     parse_ip_mapping_file,
 )
 from fastcs_bacnet.core.pv_mapping import PvMappingEntry
@@ -50,7 +52,7 @@ def test_parse_ip_mapping_file_tolerates_formatting(tmp_path: Path):
     """Excel byte-order mark, padding around values and blank-looking rows"""
     path = write_csv(
         tmp_path,
-        "device, ip\r\n 1 , 10.0.0.1 \r\n,\r\n\r\n2,10.0.0.2\r\n",
+        "device, ip ,description\r\n 1 , 10.0.0.1 ,\r\n,,\r\n\r\n2,10.0.0.2,\r\n",
         encoding="utf-8-sig",
     )
 
@@ -63,16 +65,27 @@ def test_parse_ip_mapping_file_tolerates_formatting(tmp_path: Path):
 @pytest.mark.parametrize(
     "content, error",
     [
-        ("device,address\n1,10.0.0.1\n", r"missing column\(s\) \['ip'\]"),
-        ("device,ip\n1,10.0.0.1\n1,10.0.0.2\n", "line 3: duplicate Device ID 1"),
+        (
+            "device,address,description\n1,10.0.0.1,\n",
+            r"missing column\(s\) \['ip'\]",
+        ),
+        # A device's description may be blank, but the column must be there
+        ("device,ip\n1,10.0.0.1\n", r"missing column\(s\) \['description'\]"),
+        (
+            "device,ip,description\n1,10.0.0.1,\n1,10.0.0.2,\n",
+            "line 3: duplicate Device ID 1",
+        ),
         # Only one device can be reached at an IP address
         (
-            "device,ip\n1,10.0.0.1\n2,10.0.0.2\n3,10.0.0.1\n",
+            "device,ip,description\n1,10.0.0.1,\n2,10.0.0.2,\n3,10.0.0.1,\n",
             "line 4: IP 10.0.0.1 of device 3 is already the IP of device 1",
         ),
-        ("device,ip\nabc,10.0.0.1\n", "line 2: invalid Device ID 'abc'"),
-        ("device,ip\n1,10.0.0.1011\n", "line 2: invalid IPv4 address '10.0.0.1011'"),
-        ("device,ip\n1,\n", "line 2: invalid IPv4 address ''"),
+        ("device,ip,description\nabc,10.0.0.1,\n", "line 2: invalid Device ID 'abc'"),
+        (
+            "device,ip,description\n1,10.0.0.1011,\n",
+            "line 2: invalid IPv4 address '10.0.0.1011'",
+        ),
+        ("device,ip,description\n1,,\n", "line 2: invalid IPv4 address ''"),
     ],
 )
 def test_parse_ip_mapping_file_errors(tmp_path: Path, content: str, error: str):
@@ -80,6 +93,23 @@ def test_parse_ip_mapping_file_errors(tmp_path: Path, content: str, error: str):
 
     with pytest.raises(IpMappingError, match=error):
         parse_ip_mapping_file(path)
+
+
+def test_parse_device_descriptions(tmp_path: Path):
+    """Devices with a blank description are left out"""
+    path = write_csv(
+        tmp_path,
+        "device,ip, description\n1,10.0.0.1, Chiller #1 \n2,10.0.0.2,\n,\n",
+    )
+
+    assert parse_device_descriptions(path) == {1: "Chiller #1"}
+
+
+def test_parse_device_descriptions_example():
+    """The example device's description is blank"""
+    path = str(EXAMPLES_DIR / "device_ip_mapping.csv")
+
+    assert parse_device_descriptions(path) == {}
 
 
 def test_parse_ede_uses_ip_mapping():
@@ -124,6 +154,32 @@ def test_parse_ede_gives_new_objects_their_device_description():
         ("SV-BM-EHAHU-10:GF:GIZ:AO4", "Gizmo"),
         ("SV-BM-EHAHU-10:GF:GIZ:BO3", "Gizmo"),
     ]
+
+
+def test_parse_ede_gives_new_devices_their_description():
+    entries = parse_ede(
+        str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, (), {EXAMPLE_DEVICE: "Gizmo"}
+    )
+
+    assert {entry.device_description for entry in entries} == {"Gizmo"}
+
+
+def test_parse_ede_keeps_the_description_of_known_devices():
+    """Even an empty one, so every object of the device has the same description"""
+    existing = [
+        dataclasses.replace(
+            existing_entry(0, 99, "SV-BM-EHAHU-10:GF:GIZ:TEMP"), device_description=""
+        )
+    ]
+
+    entries = parse_ede(
+        str(EDE_FILE),
+        {EXAMPLE_DEVICE: EXAMPLE_ADDRESS},
+        existing,
+        {EXAMPLE_DEVICE: "Gizmo"},
+    )
+
+    assert {entry.device_description for entry in entries} == {""}
 
 
 def test_parse_ede_rejects_objects_already_known():

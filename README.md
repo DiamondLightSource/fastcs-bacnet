@@ -69,12 +69,21 @@ is an example, for the test "gizmo" device on the controls development network.
 
 ### Device to IP mapping file (input to both commands)
 
-A CSV file with `device` and `ip` columns, giving the IPv4 address of every BACnet
-device, for example:
+A CSV file giving the IPv4 address of every BACnet device, with these columns,
+which must all be present:
+
+Column        | Meaning
+---           | ---
+`device`      | The device's BACnet device instance
+`ip`          | The device's IPv4 address
+`description` | The device's description, which may be blank. `generate` gives it to the objects of a device new to the mapping file; `serve` does not use it
+
+For example:
 
 ```csv
-device,ip
-2098177,172.23.240.101
+device,ip,description
+2098177,172.23.240.101,
+16863,192.168.6.3,DEB MCCP03 AHU Plantroom
 ```
 
 Every device in the mapping file and the EDE file must be listed. A device may
@@ -139,7 +148,8 @@ message.)
 1. reads the mapping file, if it exists, or starts a new one;
 2. reads the EDE file, and names a PV for each new object from `bms.ini`. A new
    object on a device already in the mapping file is given that device's
-   description;
+   description, and one on a new device the description in the Device to IP
+   mapping file, if it has one;
 3. checks everything below, and only if every check passes, writes the mapping
    file back with the new objects added, sorted by device and object;
 4. with `--archiver-out`, also writes the EPICS Archiver group file (e.g.
@@ -325,7 +335,8 @@ be supplied on a persistent volume instead.
 
 `bms-xml-convert` makes an EDE file and a Device to IP mapping file from the BMS's
 XML export (such as `dls-last-saved.xml`), for starting a mapping file from the
-whole BMS:
+whole BMS. The Device to IP mapping file includes each device's description, so
+`generate` fills in the mapping file's `Device description` column:
 
 ```console
 $ bms-xml-convert dls-last-saved.xml --ede full_EDE.xlsx --ip-mapping ip_map.csv

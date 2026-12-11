@@ -18,7 +18,11 @@ from fastcs_bacnet.bms_xml_converter import (
 )
 from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
 from fastcs_bacnet.core.ede_parser import parse_ede
-from fastcs_bacnet.core.ip_mapping import BACNET_PORT, parse_ip_mapping_file
+from fastcs_bacnet.core.ip_mapping import (
+    BACNET_PORT,
+    parse_device_descriptions,
+    parse_ip_mapping_file,
+)
 
 # Structure copied from dls-last-saved.xml. Device 193 is in bms.ini.
 DEVICE_193 = """
@@ -183,6 +187,15 @@ def test_write_ip_mapping_is_read_by_fastcs_bacnet(tmp_path: Path):
         193: IPv4SocketAddress("192.168.4.128", BACNET_PORT, 193),
         194: IPv4SocketAddress("192.168.4.129", BACNET_PORT, 194),
     }
+    assert parse_device_descriptions(str(path)) == {
+        193: "Chiller #1",
+        194: "Chiller #2",
+    }
+    assert path.read_text().splitlines() == [
+        "device,ip,description",
+        "193,192.168.4.128,Chiller #1",
+        "194,192.168.4.129,Chiller #2",
+    ]
 
 
 def test_write_ede_layout(tmp_path: Path):
@@ -252,13 +265,24 @@ def test_generated_files_are_read_by_fastcs_bacnet(tmp_path: Path):
     entries = parse_ede(
         str(ede),
         parse_ip_mapping_file(str(ip_mapping)),
+        device_descriptions=parse_device_descriptions(str(ip_mapping)),
     )
     assert [
-        (e.subscription_id.object_id.to_tuple(), e.object_description, e.pv_name)
+        (
+            e.subscription_id.object_id.to_tuple(),
+            e.object_description,
+            e.pv_name,
+            e.device_description,
+        )
         for e in entries
     ] == [
-        (("analog-input", 2538), "Dsp.TCdsOut", "SV-BM-CH1-01:IODSPTCDSOUT"),
-        (("binary-input", 12), "Pump.Run", "SV-BM-CH1-01:IOPUMPRUN"),
+        (
+            ("analog-input", 2538),
+            "Dsp.TCdsOut",
+            "SV-BM-CH1-01:IODSPTCDSOUT",
+            "Chiller #1",
+        ),
+        (("binary-input", 12), "Pump.Run", "SV-BM-CH1-01:IOPUMPRUN", "Chiller #1"),
     ]
     assert all(
         e.subscription_id.socket_address.ip_address == "192.168.4.128" for e in entries

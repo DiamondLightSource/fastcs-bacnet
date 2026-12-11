@@ -282,6 +282,7 @@ def parse_ede(
     file_path: str,
     ip_mapping: Mapping[int, IPv4SocketAddress],
     existing: Sequence[PvMappingEntry] = (),
+    device_descriptions: Mapping[int, str] | None = None,
 ) -> list[PvMappingEntry]:
     """
     Creates a PvMappingEntry for each new object in an EDE file, naming its PV
@@ -295,6 +296,9 @@ def parse_ede(
         in the EDE file must be present.
     existing: The objects already in the mapping file (see read_pv_mapping). A
         new object on one of their devices is given the device's description.
+    device_descriptions: Descriptions of devices, from the Device to IP mapping
+        file (see parse_device_descriptions), given to the new objects of a
+        device not in existing, so every object of a device has the same one.
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
     device in the EDE file is not in ip_mapping, KnownObjectError if an object
@@ -322,10 +326,12 @@ def parse_ede(
             f"mapping file: {_limited_list(known)}"
         )
 
-    device_descriptions = {
-        entry.subscription_id.socket_address.device_instance: entry.device_description
+    # A known device keeps its description, even an empty one
+    descriptions = dict(device_descriptions or {})
+    descriptions.update(
+        (entry.subscription_id.socket_address.device_instance, entry.device_description)
         for entry in existing
-    }
+    )
     checkFile(str(BMS_INI_FILE), type="INI file")
     config_file = getBMSConfig(str(BMS_INI_FILE))
     entries: list[PvMappingEntry] = []
@@ -355,7 +361,7 @@ def parse_ede(
                 object_name=ede_object.object_name,
                 object_description=ede_object.description,
                 pv_name=pv_name,
-                device_description=device_descriptions.get(device_id, ""),
+                device_description=descriptions.get(device_id, ""),
             )
         )
 

@@ -18,7 +18,7 @@ from pathlib import Path
 import openpyxl
 
 from fastcs_bacnet.core.ede_parser import EDE_HEADING_MARKER, EDE_SHEET_NAME
-from fastcs_bacnet.core.ip_mapping import BACNET_PORT
+from fastcs_bacnet.core.ip_mapping import BACNET_PORT, IpMappingColumn
 from fastcs_bacnet.core.pv_mapping import MAX_OBJECT_TYPE
 
 # Column headings of the EDE file. The repeated and oddly placed headings are
@@ -228,14 +228,21 @@ def parse_bms_xml(file_path: str | Path) -> list[BmsDevice]:
 
 
 def write_ip_mapping(devices: Sequence[BmsDevice], file_path: str | Path) -> None:
-    """Write the Device to IP mapping CSV file read by fastcs-bacnet"""
+    """Write the Device to IP mapping CSV file read by fastcs-bacnet, with each
+    device's description, which generate gives its objects"""
     path = Path(file_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as csvfile:
-        writer = csv.writer(csvfile)
-        writer.writerow(["device", "ip"])
+        writer = csv.DictWriter(csvfile, fieldnames=list(IpMappingColumn))
+        writer.writeheader()
         for device in devices:
-            writer.writerow([device.instance, device.ip_address])
+            writer.writerow(
+                {
+                    IpMappingColumn.DEVICE: device.instance,
+                    IpMappingColumn.IP: device.ip_address,
+                    IpMappingColumn.DESCRIPTION: device.description,
+                }
+            )
 
 
 def write_ede(
