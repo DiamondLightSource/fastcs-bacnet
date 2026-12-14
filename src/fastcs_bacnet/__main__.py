@@ -316,6 +316,7 @@ def _serve(arguments: Namespace) -> None:
             bacnet_address=bacnet_address,
             screens_dir=arguments.screens_dir,
             ioc_name=arguments.ioc_name,
+            ip_mapping=ip_mapping,
         )
     )
 

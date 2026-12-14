@@ -38,6 +38,7 @@ IOC_STATISTICS = (
     "CountActiveDevices",
     "CountInactiveDevices",
     "RunningTasks",
+    "UndecodablePackets",
 )
 
 

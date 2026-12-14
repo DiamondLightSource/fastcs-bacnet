@@ -1,10 +1,11 @@
 import asyncio
 import time
+from collections.abc import Mapping
 from typing import cast
 
 from BAC0 import lite
 from bacpypes3.apdu import IAmRequest
-from bacpypes3.pdu import Address
+from bacpypes3.pdu import PDU, Address
 from fastcs.logging import logger
 
 from fastcs_bacnet.core.BAC0.callback_holder import CovCallback
@@ -17,6 +18,11 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     IPv4SocketAddress,
     SubscriptionID,
 )
+from fastcs_bacnet.core.BAC0.undecodable_packets import (
+    DECODING_ERRORS,
+    UndecodablePackets,
+)
+from fastcs_bacnet.core.ip_mapping import MappedDevice
 
 
 class BacnetClient:
@@ -35,6 +41,7 @@ class BacnetClient:
         initial_subscriptions: list[SubscriptionID] | None = None,
         subscription_lifetime: int = 3600,
         initial_update_timeout: float = 30.0,
+        ip_mapping: Mapping[int, MappedDevice] | None = None,
     ):
         """
         bacnet_client: BAC0 object used to interact with actual bacnet objects
@@ -47,6 +54,10 @@ class BacnetClient:
         initial_update_timeout: Longest time (in seconds) to wait for the first
             update from a subscription before starting the next one on the same
             device. See DeviceSubscription.
+        ip_mapping: Each device's address and description, by its instance, from
+            the Device to IP mapping file, which lists every device served or to
+            be served. Packets that cannot be decoded are reported with the
+            device that sent them, or as from a device not in it.
         """
         self._subscription_lifetime = subscription_lifetime
         self._initial_update_timeout = initial_update_timeout
@@ -54,7 +65,14 @@ class BacnetClient:
         self._bacnet_client = bacnet_client
 
         self._devices = {}
+        self._undecodable_packets = UndecodablePackets(
+            {
+                str(_address(device.socket_address)): str(device)
+                for device in (ip_mapping or {}).values()
+            }
+        )
         self._hook_iam_processing()
+        self._hook_packet_decoding()
 
         if initial_subscriptions is not None:
             for subscription_id in initial_subscriptions:
@@ -119,6 +137,32 @@ class BacnetClient:
 
         app.do_IAmRequest = do_IAmRequest
 
+    def _hook_packet_decoding(self):
+        """
+        Reports the packets BACpypes3 cannot decode (see undecodable_packets.py),
+        rather than letting the error end the task BACpypes3 receives them in
+
+        The application's service access point decodes each packet the
+        application receives, in its confirmation method. Like do_IAmRequest, it
+        is replaced on the one object BAC0 makes.
+        """
+        asap = self._bacnet_client.this_application.app.asap
+        process_packet = asap.confirmation
+
+        async def confirmation(pdu: PDU) -> None:
+            # Copied first, as decoding consumes it
+            data = bytes(pdu.pduData)
+            try:
+                await process_packet(pdu)
+            except DECODING_ERRORS as error:
+                self._undecodable_packets.received(str(pdu.pduSource), data, error)
+
+        asap.confirmation = confirmation
+
+    def get_undecodable_packet_count(self) -> int:
+        """How many packets received could not be decoded, so were ignored"""
+        return self._undecodable_packets.get_count()
+
     def _iam_received(self, apdu: IAmRequest):
         """Passes an I-Am to the device it is from, if it is one served here"""
         source = apdu.pduSource
@@ -175,5 +219,8 @@ class BacnetClient:
 
 
 def _address(socket_address: IPv4SocketAddress) -> Address:
-    """The BACpypes3 address of a device, as its I-Ams give it"""
+    """
+    The BACpypes3 address of a device, as its I-Ams give it. As a string, it
+    leaves out the port if it is the standard one, as a packet's sender does.
+    """
     return Address(str(socket_address))

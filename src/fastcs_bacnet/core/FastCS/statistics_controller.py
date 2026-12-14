@@ -157,6 +157,11 @@ class StatisticsController(Controller):
     running_tasks = ArchivedAttrR(
         int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
     )
+    # Count of the packets received that could not be decoded, so were ignored,
+    # since the IOC started (see undecodable_packets.py)
+    undecodable_packets = ArchivedAttrR(
+        int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
+    )
 
     def __init__(self, bacnet_client: BacnetClient):
 
@@ -229,10 +234,12 @@ class StatisticsController(Controller):
                 inactive_devices.append(device_id)
 
         running_tasks = len(asyncio.all_tasks())
+        undecodable_packets = self._bacnet_client.get_undecodable_packet_count()
 
         # This is probably overkill, could just await each in turn
         async with asyncio.TaskGroup() as tg:
             tg.create_task(self.running_tasks.update(running_tasks))
+            tg.create_task(self.undecodable_packets.update(undecodable_packets))
             tg.create_task(self.total_subscriptions.update(total_subscriptions))
             tg.create_task(self.active_subscriptions.update(active_subscriptions))
             tg.create_task(self.inactive_subscriptions.update(inactive_subscriptions))

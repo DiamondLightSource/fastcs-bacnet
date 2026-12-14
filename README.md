@@ -185,7 +185,7 @@ PVs, which show how many subscriptions and devices are working over time:
 
 - `<ioc-name>:STATS:` `TotalSubscriptions`, `ActiveSubscriptions`,
   `InactiveSubscriptions`, `TotalDevices`, `CountActiveDevices`,
-  `CountInactiveDevices` and `RunningTasks`;
+  `CountInactiveDevices`, `RunningTasks` and `UndecodablePackets`;
 - `<ioc-name>:STATS:Device:<device instance>:CountNotResponding`, for every device
   in the mapping file.
 
@@ -276,6 +276,12 @@ subscription request at a time. It serves:
     `ActiveDevices` and `InactiveDevices`. A device is active if any of its
     subscriptions is;
   - `RunningTasks`, the number of asyncio tasks in the IOC;
+  - `UndecodablePackets`, how many BACnet packets received since the IOC started
+    could not be decoded, so were ignored. The log has a warning for the first
+    from each sender, with its contents, and then at most one an hour, with a
+    count. Each names the device that sent them, with its description, from the
+    Device to IP mapping file, or says the sender is not in that file, so is
+    not a device the IOC serves;
   - for each device, under `Device:<device instance>:`, `LastContact`,
     `SecondsSinceContact`, `CountNotResponding` and `NotResponding` (which objects
     are not sending updates, and why).

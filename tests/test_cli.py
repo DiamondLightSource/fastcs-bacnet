@@ -353,12 +353,32 @@ def test_serve_runs_the_ioc_from_the_mapping_file(tmp_path: Path):
             3,
         ): ("SV-BM-EHAHU-10:GF:GIZ:RUN", "IO_B"),
     }
+    assert kwargs.pop("ip_mapping").keys() == {EXAMPLE_DEVICE, OTHER_DEVICE}
     assert kwargs == {
         "device_id": IOC_DEVICE_ID,
         "bacnet_address": None,
         "screens_dir": DEFAULT_SCREENS_DIR,
         "ioc_name": "SV-BM-SERV-02",
     }
+
+
+def test_serve_passes_the_ip_mapping(tmp_path: Path):
+    """For naming the senders of packets that cannot be decoded"""
+    path = write_mapping(
+        tmp_path, f"{OTHER_DEVICE},Chiller,0,1,IO_A,Flow,SV-BM-CH1-01:FLOW\n"
+    )
+    ip_mapping = tmp_path / "ip_map.csv"
+    ip_mapping.write_text(
+        f"device,ip,description\n{OTHER_DEVICE},10.0.0.1,Chiller #1\n"
+        f"{EXAMPLE_DEVICE},10.0.0.2,\n"
+    )
+
+    ioc = serve(path, ip_mapping)
+
+    assert {
+        device: (mapped.socket_address.ip_address, mapped.description)
+        for device, mapped in ioc.call_args.kwargs["ip_mapping"].items()
+    } == {OTHER_DEVICE: ("10.0.0.1", "Chiller #1"), EXAMPLE_DEVICE: ("10.0.0.2", "")}
 
 
 def test_serve_options(tmp_path: Path):
@@ -376,7 +396,9 @@ def test_serve_options(tmp_path: Path):
         device_id="4194302",
     )
 
-    assert ioc.call_args.kwargs == {
+    kwargs = dict(ioc.call_args.kwargs)
+    del kwargs["ip_mapping"]
+    assert kwargs == {
         "device_id": 4194302,
         "bacnet_address": None,
         "screens_dir": tmp_path,
