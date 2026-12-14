@@ -28,6 +28,25 @@ class IpMappingColumn(StrEnum):
 
 
 @dataclass(frozen=True)
+class MappedDevice:
+    """One device in the Device to IP mapping file"""
+
+    # Its address, with its device instance
+    socket_address: IPv4SocketAddress
+    # Blank if the file gives none
+    description: str = ""
+
+    def __str__(self) -> str:
+        """The device's name in messages, e.g. device 193 (Chiller #1)"""
+        name = f"device {self.socket_address.device_instance}"
+
+        if self.description:
+            name += f" ({self.description})"
+
+        return name
+
+
+@dataclass(frozen=True)
 class _Row:
     """One device's row of the Device to IP mapping file"""
 
@@ -76,8 +95,8 @@ def _read_rows(file_path: str) -> Iterator[_Row]:
             yield _Row(location, device, ip_str, description)
 
 
-def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
-    """Create a mapping of Device IDs to IP addresses
+def parse_ip_mapping_file(file_path: str) -> dict[int, MappedDevice]:
+    """Create a mapping of Device IDs to their IP addresses and descriptions
 
     file_path: Path to a CSV file with the columns of IpMappingColumn
 
@@ -86,7 +105,7 @@ def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
     than once, as only one device can be reached at an IP address.
     """
 
-    result: dict[int, IPv4SocketAddress] = {}
+    result: dict[int, MappedDevice] = {}
     # The device each IP address is given to
     devices_by_ip: dict[str, int] = {}
     for row in _read_rows(file_path):
@@ -101,7 +120,7 @@ def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
         if device in result:
             raise IpMappingError(
                 f"{row.location}: duplicate Device ID {device} (IP {ip}), already "
-                f"mapped to IP {result[device].ip_address}"
+                f"mapped to IP {result[device].socket_address.ip_address}"
             )
 
         if ip in devices_by_ip:
@@ -111,27 +130,15 @@ def parse_ip_mapping_file(file_path: str) -> dict[int, IPv4SocketAddress]:
             )
 
         devices_by_ip[ip] = device
-        result[device] = IPv4SocketAddress(ip, BACNET_PORT, device)
+        result[device] = MappedDevice(
+            IPv4SocketAddress(ip, BACNET_PORT, device), row.description
+        )
 
     return result
 
 
-def parse_device_descriptions(file_path: str) -> dict[int, str]:
-    """The description of each device given one in the Device to IP mapping file
-
-    Devices with a blank description are left out. Read the file with
-    parse_ip_mapping_file too, which checks the rest of it.
-
-    Raises IpMappingError if the file is missing a column, or a row has an
-    invalid Device ID
-    """
-    return {
-        row.device: row.description for row in _read_rows(file_path) if row.description
-    }
-
-
 def check_devices_mapped(
-    devices: Iterable[int], ip_mapping: Mapping[int, IPv4SocketAddress], where: str
+    devices: Iterable[int], ip_mapping: Mapping[int, MappedDevice], where: str
 ) -> None:
     """
     Check every device has an IP address in the Device to IP mapping

@@ -10,11 +10,10 @@ import pandas
 from bacpypes3.primitivedata import ObjectType
 
 from fastcs_bacnet.core.BAC0.subscription_id import (
-    IPv4SocketAddress,
     ObjectIdentifier,
     SubscriptionID,
 )
-from fastcs_bacnet.core.ip_mapping import check_devices_mapped
+from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
 
 # Column headings of the BMS to EPICS mapping file supplied to IFM
 MAPPING_COLUMNS = [
@@ -187,7 +186,7 @@ def _repeated(
 
 
 def read_pv_mapping(
-    file_path: str | Path, ip_mapping: Mapping[int, IPv4SocketAddress]
+    file_path: str | Path, ip_mapping: Mapping[int, MappedDevice]
 ) -> list[PvMappingEntry]:
     """
     Read every object, and the PV it is served as, from a mapping file
@@ -262,7 +261,7 @@ def read_pv_mapping(
     return [
         PvMappingEntry(
             subscription_id=SubscriptionID(
-                ip_mapping[device],
+                ip_mapping[device].socket_address,
                 ObjectIdentifier(object_type_as_string(object_type), instance),
             ),
             object_type=object_type,
