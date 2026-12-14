@@ -89,6 +89,10 @@ filterwarnings = [
     # BAC0 doesn't properly close several sockets it opens
     'ignore:unclosed <socket:ResourceWarning',
     'ignore:unclosed transport:ResourceWarning',
+    # BAC0 (up to 2026.7.25 at least) calls asyncio.iscoroutinefunction, which
+    # Python 3.14 deprecates. As an error, it ends BAC0's task that sends its
+    # I-Am at start, and asyncio logs "Task exception was never retrieved".
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:BAC0",
 ]
 # Doctest python code in docs, python code in src docstrings, test functions in tests
 testpaths = "docs src tests"
