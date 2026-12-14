@@ -327,23 +327,23 @@ def test_serve_runs_the_ioc_from_the_mapping_file(tmp_path: Path):
 
     ioc = serve(path, write_ip_mapping(tmp_path, EXAMPLE_DEVICE, OTHER_DEVICE))
 
-    (pv_names,), kwargs = ioc.call_args
+    (entries,), kwargs = ioc.call_args
     assert {
         (
-            subscription_id.socket_address.ip_address,
-            subscription_id.socket_address.device_instance,
-            subscription_id.object_id.object_type,
-            subscription_id.object_id.object_instance,
-        ): pv_name
-        for subscription_id, pv_name in pv_names.items()
+            entry.subscription_id.socket_address.ip_address,
+            entry.subscription_id.socket_address.device_instance,
+            entry.subscription_id.object_id.object_type,
+            entry.subscription_id.object_id.object_instance,
+        ): (entry.pv_name, entry.object_name)
+        for entry in entries
     } == {
-        ("10.0.0.55", OTHER_DEVICE, "analog-input", 1): "SV-BM-CH1-01:FLOW",
+        ("10.0.0.55", OTHER_DEVICE, "analog-input", 1): ("SV-BM-CH1-01:FLOW", "IO_A"),
         (
             f"10.0.0.{EXAMPLE_DEVICE % 250}",
             EXAMPLE_DEVICE,
             "binary-output",
             3,
-        ): "SV-BM-EHAHU-10:GF:GIZ:RUN",
+        ): ("SV-BM-EHAHU-10:GF:GIZ:RUN", "IO_B"),
     }
     assert kwargs == {
         "device_id": IOC_DEVICE_ID,

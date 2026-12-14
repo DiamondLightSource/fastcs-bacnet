@@ -39,7 +39,6 @@ from fastcs_bacnet.core.pv_mapping import (
     PvMappingEntry,
     check_mapping_file_path,
     object_key,
-    pv_names_dict,
     read_pv_mapping,
     write_pv_mapping,
 )
@@ -316,7 +315,7 @@ def _serve(arguments: Namespace) -> None:
 
     asyncio.run(
         fastcs_bacnet(
-            pv_names_dict(entries),
+            entries,
             device_id=device_id,
             bacnet_address=bacnet_address,
             screens_dir=arguments.screens_dir,

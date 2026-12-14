@@ -115,6 +115,13 @@ Device,Device description,Type,Instance,Object BACnet name,Object description,EP
 2098177,,4,3,DH'GF'Giz'BO3,,SV-BM-EHAHU-10:GF:GIZ:BO3
 ```
 
+`serve` gives each PV's `DESC` field its object's BACnet name, as the legacy BMS
+IOC did, so a PV can be traced to its BMS point. Channel Access clients see at
+most 39 characters of a `DESC`, so a longer name is shortened from the front, a
+part at a time (`serve` logs how many are): for example
+`Synchrotron'Beamlines'IO6LLab'Ahu'char_lin_1(Out)` becomes
+`Beamlines'IO6LLab'Ahu'char_lin_1(Out)`. The file keeps the whole name.
+
 `generate` updates it in place, so the same file is the input next time IFM send
 new objects. To change an object already in it, such as to rename its PV, edit the
 file by hand.

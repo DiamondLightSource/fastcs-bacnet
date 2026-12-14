@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import cast
@@ -12,12 +13,16 @@ from fastcs.transports.epics.ca import EpicsCATransport
 from fastcs.transports.epics.options import EpicsCAOptions
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
-from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID, sort_dict
-from fastcs_bacnet.core.FastCS.bacnet_subcontroller import BacnetSubController
+from fastcs_bacnet.core.BAC0.subscription_id import sort_dict
+from fastcs_bacnet.core.FastCS.bacnet_subcontroller import (
+    MAX_DESCRIPTION_LENGTH,
+    BacnetSubController,
+)
 from fastcs_bacnet.core.FastCS.statistics_controller import (
     STATISTICS_NAME,
     StatisticsController,
 )
+from fastcs_bacnet.core.pv_mapping import PvMappingEntry, pv_names_dict
 from fastcs_bacnet.core.served_names import (
     check_not_under_ioc_name,
     plan_served_names,
@@ -44,7 +49,7 @@ def check_device_id(device_id: int | None) -> None:
 
 
 async def fastcs_bacnet(
-    pv_names_dict: dict[SubscriptionID, str],
+    entries: Sequence[PvMappingEntry],
     *,
     device_id: int | None,
     bacnet_address: IPv4Interface | None = None,
@@ -56,8 +61,9 @@ async def fastcs_bacnet(
 
     This will start a FastCS EPICS IOC using the Channel Access protocol.
 
-    pv_names_dict: A mapping from SubscriptionID s (representing objects on devices)
-        to the name of the EPICS PV each should be served as
+    entries: The objects to serve, as read from the mapping file: each one's
+        PV name, and its BACnet name, which the PV's DESC is made from (see
+        record_description)
     device_id: The IOC's own BACnet device ID, or None for BAC0 to pick a random
         one, which changes every time the IOC starts. Required, so production
         never runs with a random one by mistake
@@ -67,7 +73,7 @@ async def fastcs_bacnet(
     screens_dir: The directory the generated Phoebus screens are written to
     ioc_name: The IOC's name, a device name in the DLS naming convention. Its
         statistics PVs are served as <ioc_name>:STATS:..., so no PV in
-        pv_names_dict may start with <ioc_name>:
+        entries may start with <ioc_name>:
 
     A PV name FastCS cannot serve is served as an alias of a record with a
     generated name (see plan_served_names), which is the name the screens show.
@@ -78,8 +84,9 @@ async def fastcs_bacnet(
     """
 
     check_device_id(device_id)
-    check_not_under_ioc_name(pv_names_dict.values(), ioc_name)
-    served_names = plan_served_names(pv_names_dict)
+    pv_names = pv_names_dict(entries)
+    check_not_under_ioc_name(pv_names.values(), ioc_name)
+    served_names = plan_served_names(pv_names)
     sorted_dict = sort_dict(served_names.names)
 
     if served_names.aliases:
@@ -90,7 +97,20 @@ async def fastcs_bacnet(
         for served_name, pv_name in served_names.aliases.items():
             logger.debug(f"Serving {pv_name} as an alias of {served_name}")
 
-    subscriptions = list(pv_names_dict.keys())
+    object_names = {entry.subscription_id: entry.object_name for entry in entries}
+    shortened = sum(
+        1
+        for name in object_names.values()
+        if len(name.strip()) > MAX_DESCRIPTION_LENGTH
+    )
+    if shortened:
+        logger.info(
+            f"{shortened} BACnet object name(s) are longer than the "
+            f"{MAX_DESCRIPTION_LENGTH} characters clients see of a PV's DESC, so are "
+            "shortened from the front"
+        )
+
+    subscriptions = list(pv_names.keys())
 
     # BAC0 takes the address as <ip>/<prefix length>
     ip = None if bacnet_address is None else bacnet_address.with_prefixlen
@@ -114,7 +134,7 @@ async def fastcs_bacnet(
 
         # Create each top level Controller
         for key, val in sorted_dict.items():
-            controller = BacnetSubController(bacnet_client, val)
+            controller = BacnetSubController(bacnet_client, val, object_names)
             controller.set_path([key])
             controllers.append(controller)
 

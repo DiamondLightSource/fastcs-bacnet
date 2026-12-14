@@ -7,6 +7,7 @@ from pathlib import Path
 import aioca
 import numpy
 import pytest
+from bacpypes3.primitivedata import ObjectType
 
 from fastcs_bacnet.core.archiver import statistics_pvs
 from fastcs_bacnet.core.BAC0.subscription_id import (
@@ -15,8 +16,9 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     SubscriptionID,
 )
 from fastcs_bacnet.core.fastcs_bacnet import fastcs_bacnet
+from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 
-from .conftest import DeviceData
+from .conftest import DeviceData, ObjectData
 
 # The IOC's name by default, which prefixes the statistics PVs
 IOC_NAME = "SV-BM-SERV-02"
@@ -25,6 +27,21 @@ IOC_DEVICE_ID = 1234
 # The IOC's own address in the BACnet network, the dummy devices' (127.0.0.1),
 # not the default route's
 IOC_BACNET_ADDRESS = IPv4Interface("127.0.0.1/8")
+
+
+def mapping_entry(
+    subscription_id: SubscriptionID, pv_name: str, object_name: str = ""
+) -> PvMappingEntry:
+    """The mapping file's entry serving an object as pv_name"""
+    return PvMappingEntry(
+        subscription_id=subscription_id,
+        object_type=int(ObjectType(subscription_id.object_id.object_type)),
+        object_name=object_name,
+        object_description="",
+        pv_name=pv_name,
+    )
+
+
 # How long a caget may wait, so a PV that is not served fails the test rather
 # than waiting forever. The first is longer, as the IOC is still starting.
 IOC_START_TIMEOUT = 30.0
@@ -46,6 +63,30 @@ UNSERVABLE_PV_NAMES = {
 }
 # Served as it is, with the PV name above that is the start of it
 SERVABLE_PV_NAME = ("analog-output", 1), "SV-BM-TEST-01:PRES:EVAP:MAX"
+
+
+def object_name(device: DeviceData, object: ObjectData) -> str:
+    """An object's BACnet name in the mapping file: some are longer than the 39
+    characters clients see of a PV's DESC, and some blank"""
+    name = f"{device.device_name}'{object.object_type}'{object.object_instance}"
+    if object.object_instance == 2:
+        return f"Synchrotron'Beamlines'{name}'LongerThanADesc"
+    if object.object_instance == 1 and object.object_type.startswith("binary"):
+        return ""
+    return name
+
+
+def expected_desc(device: DeviceData, object: ObjectData) -> str:
+    """The DESC of an object's PV: its name, without the parts from the front of
+    the long ones that take it over 39 characters"""
+    name = object_name(device, object)
+    if object.object_instance == 2:
+        return name.removeprefix("Synchrotron'Beamlines'")
+    return name
+
+
+# Instance 2 of each of the 6 object types on each of the 3 devices
+LONG_OBJECT_NAMES = 18
 
 
 @pytest.fixture
@@ -75,17 +116,23 @@ async def fastcs_application(
 
     Runs in a background task"""
 
-    subscriptions: dict[SubscriptionID, str] = {}
+    entries: list[PvMappingEntry] = []
 
     for device in device_data:
         addr = IPv4SocketAddress(device.device_ip, device.device_port, device.device_id)
         for object in device.object_data:
             obj_id = ObjectIdentifier(object.object_type, object.object_instance)
-            subscriptions.update({SubscriptionID(addr, obj_id): object.pv})
+            entries.append(
+                mapping_entry(
+                    SubscriptionID(addr, obj_id),
+                    object.pv,
+                    object_name(device, object),
+                )
+            )
 
     task = asyncio.create_task(
         fastcs_bacnet(
-            subscriptions,
+            entries,
             device_id=IOC_DEVICE_ID,
             bacnet_address=IOC_BACNET_ADDRESS,
             screens_dir=screens_dir,
@@ -151,6 +198,27 @@ async def test_all_object_creation_subscription(
                 f"Did not find expected value for device {device.device_name} "
                 f"object {object}"
             )
+
+    # Each PV's DESC is its object's BACnet name, shortened from the front to
+    # the 39 characters Channel Access clients see, including PVs served as
+    # aliases of records with other names
+    for device in device_data:
+        for object in device.object_data:
+            desc = await aioca.caget(f"{object.pv}.DESC", timeout=CAGET_TIMEOUT)
+            assert desc == expected_desc(device, object), object.pv
+    # Logged as the IOC starts, which is while the fixtures are set up
+    messages = [
+        record.getMessage()
+        for phase in ("setup", "call")
+        for record in loguru_caplog.get_records(phase)
+    ]
+    assert any(
+        message.startswith(
+            f"{LONG_OBJECT_NAMES} BACnet object name(s) are longer than the 39 "
+            "characters clients see of a PV's DESC"
+        )
+        for message in messages
+    )
 
     # BAC0 runs as the device ID given, not a random one, at the address given,
     # not the default route's
@@ -231,7 +299,8 @@ async def test_pv_names_under_the_ioc_name_are_rejected():
     with pytest.raises(ValueError, match=f"under the IOC name {IOC_NAME}"):
         async with asyncio.timeout(5):
             await fastcs_bacnet(
-                {subscription_id: f"{IOC_NAME}:GF:AI1"}, device_id=IOC_DEVICE_ID
+                [mapping_entry(subscription_id, f"{IOC_NAME}:GF:AI1")],
+                device_id=IOC_DEVICE_ID,
             )
 
 
@@ -246,5 +315,6 @@ async def test_invalid_device_ids_are_rejected(device_id: int):
     with pytest.raises(ValueError, match=f"device ID {device_id} is not between"):
         async with asyncio.timeout(5):
             await fastcs_bacnet(
-                {subscription_id: "SV-BM-TEST-01:GF:AI1"}, device_id=device_id
+                [mapping_entry(subscription_id, "SV-BM-TEST-01:GF:AI1")],
+                device_id=device_id,
             )
