@@ -116,6 +116,14 @@ def test_cli_version():
     assert output.decode().strip() == __version__
 
 
+def test_serve_does_not_import_dls_bms():
+    """dls_bms runs git when imported, which the IOC's image does not have, and
+    only generate needs it"""
+    code = "import sys, fastcs_bacnet.__main__; print('dls_bms' in sys.modules)"
+    output = subprocess.check_output([sys.executable, "-c", code], timeout=60)
+    assert output.decode().strip() == "False"
+
+
 def test_cli_requires_a_command(capsys):
     with pytest.raises(SystemExit):
         main([])
@@ -309,7 +317,7 @@ def test_generate_rejects_devices_without_an_ip_address(
 
 def test_generate_rejects_unknown_suffix(tmp_path: Path, capsys):
     with (
-        patch("fastcs_bacnet.__main__.parse_ede") as parse_ede,
+        patch("fastcs_bacnet.core.ede_parser.parse_ede") as parse_ede,
         pytest.raises(SystemExit),
     ):
         generate(tmp_path / "mapping.txt")
