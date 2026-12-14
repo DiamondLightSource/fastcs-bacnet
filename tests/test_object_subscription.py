@@ -83,8 +83,8 @@ def make_subscription(app: FakeApp, failed_callback=None) -> ObjectSubscription:
     if failed_callback is not None:
         on_failed_subscription = subscription._on_failed_subscription
 
-        def report_failure(first_attempt: bool):
-            on_failed_subscription(first_attempt)
+        def report_failure(first_attempt: bool, error: BaseException | None = None):
+            on_failed_subscription(first_attempt, error)
             failed_callback(first_attempt)
 
         subscription._on_failed_subscription = report_failure  # type: ignore[method-assign]
@@ -258,3 +258,66 @@ async def test_failure_after_subscribing_is_reported_as_such():
     assert subscription.not_responding_reason() == "failed (ValueError: bad value)"
     failed_callback.assert_called_once_with(False)
     assert app.open == []
+
+
+# How SUBSCRIPTION_ID appears in log messages
+SUBSCRIPTION_NAME = "analog-input,0 on device 1 at 10.0.0.1:47808"
+
+
+async def test_bacnet_error_starting_is_one_warning(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    """A device not responding, refusing or aborting is expected, so is reported
+    in one line, without a traceback"""
+    app = FakeApp()
+    app.start_error = AbortPDU(reason=AbortReason.noResponse)
+    subscription = make_subscription(app)
+
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    messages = [record.getMessage() for record in loguru_caplog.records]
+    assert messages == [f"Subscription to {SUBSCRIPTION_NAME} failed: no response"]
+    assert "Traceback" not in loguru_caplog.text
+
+
+async def test_unexpected_exception_starting_is_logged_with_its_traceback(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    app.start_error = ValueError("bad request")
+    subscription = make_subscription(app)
+
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    # One entry, an error with the traceback after its first line
+    (record,) = loguru_caplog.records
+    assert record.levelname == "ERROR"
+    assert record.getMessage().splitlines()[0] == (
+        f"Subscription to {SUBSCRIPTION_NAME} failed: failed (ValueError: bad request)"
+    )
+    assert "Traceback" in loguru_caplog.text
+    assert "ValueError: bad request" in loguru_caplog.text
+
+
+async def test_bacnet_error_renewing_is_one_warning(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.refresh_error = AbortPDU(reason=AbortReason.noResponse)
+    await context.refresh_subscription()
+    await settle()
+
+    messages = [record.getMessage() for record in loguru_caplog.records]
+    assert (
+        f"Resubscription to {SUBSCRIPTION_NAME} failed: renewal failed "
+        "(AbortPDU: no-response)"
+    ) in messages
+    assert "Traceback" not in loguru_caplog.text
+    assert subscription.get_status() == SubscriptionStatus.INACTIVE
