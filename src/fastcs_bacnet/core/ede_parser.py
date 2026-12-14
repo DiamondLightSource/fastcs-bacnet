@@ -15,11 +15,10 @@ from dls_bms.bms import (
 )
 
 from fastcs_bacnet.core.BAC0.subscription_id import (
-    IPv4SocketAddress,
     ObjectIdentifier,
     SubscriptionID,
 )
-from fastcs_bacnet.core.ip_mapping import check_devices_mapped
+from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
 from fastcs_bacnet.core.pv_mapping import (
     MAX_OBJECT_TYPE,
     ObjectKey,
@@ -280,9 +279,8 @@ def read_ede(file_path: str) -> list[EdeObject]:
 
 def parse_ede(
     file_path: str,
-    ip_mapping: Mapping[int, IPv4SocketAddress],
+    ip_mapping: Mapping[int, MappedDevice],
     existing: Sequence[PvMappingEntry] = (),
-    device_descriptions: Mapping[int, str] | None = None,
 ) -> list[PvMappingEntry]:
     """
     Creates a PvMappingEntry for each new object in an EDE file, naming its PV
@@ -292,13 +290,12 @@ def parse_ede(
     already in the mapping file, and must not be any of them.
 
     file_path: Path to the EDE file as a string, see read_ede for its format
-    ip_mapping: Dictionary mapping a Device ID to its IPv4 address. Every device
-        in the EDE file must be present.
+    ip_mapping: Each device's address and description, by its Device ID (see
+        parse_ip_mapping_file). Every device in the EDE file must be present.
+        The new objects of a device not in existing are given its description.
     existing: The objects already in the mapping file (see read_pv_mapping). A
-        new object on one of their devices is given the device's description.
-    device_descriptions: Descriptions of devices, from the Device to IP mapping
-        file (see parse_device_descriptions), given to the new objects of a
-        device not in existing, so every object of a device has the same one.
+        new object on one of their devices is given the device's description
+        from there instead, so every object of a device has the same one.
 
     Raises EdeFormatError if the EDE file is invalid, IpMappingError if any
     device in the EDE file is not in ip_mapping, KnownObjectError if an object
@@ -327,7 +324,7 @@ def parse_ede(
         )
 
     # A known device keeps its description, even an empty one
-    descriptions = dict(device_descriptions or {})
+    descriptions = {device: mapped.description for device, mapped in ip_mapping.items()}
     descriptions.update(
         (entry.subscription_id.socket_address.device_instance, entry.device_description)
         for entry in existing
@@ -351,7 +348,7 @@ def parse_ede(
         entries.append(
             PvMappingEntry(
                 subscription_id=SubscriptionID(
-                    ip_mapping[device_id],
+                    ip_mapping[device_id].socket_address,
                     ObjectIdentifier(
                         object_type_as_string(ede_object.object_type),
                         ede_object.object_instance,

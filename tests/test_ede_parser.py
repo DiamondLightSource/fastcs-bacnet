@@ -22,7 +22,7 @@ from fastcs_bacnet.core.ede_parser import (
 from fastcs_bacnet.core.ip_mapping import (
     BACNET_PORT,
     IpMappingError,
-    parse_device_descriptions,
+    MappedDevice,
     parse_ip_mapping_file,
 )
 from fastcs_bacnet.core.pv_mapping import PvMappingEntry
@@ -43,8 +43,11 @@ def write_csv(tmp_path: Path, content: str, encoding: str = "utf-8") -> str:
 def test_parse_ip_mapping_file_example():
     mapping = parse_ip_mapping_file(str(EXAMPLES_DIR / "device_ip_mapping.csv"))
 
+    # The example device's description is blank
     assert mapping == {
-        EXAMPLE_DEVICE: IPv4SocketAddress("172.23.240.101", BACNET_PORT, EXAMPLE_DEVICE)
+        EXAMPLE_DEVICE: MappedDevice(
+            IPv4SocketAddress("172.23.240.101", BACNET_PORT, EXAMPLE_DEVICE)
+        )
     }
 
 
@@ -57,8 +60,8 @@ def test_parse_ip_mapping_file_tolerates_formatting(tmp_path: Path):
     )
 
     assert parse_ip_mapping_file(path) == {
-        1: IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1),
-        2: IPv4SocketAddress("10.0.0.2", BACNET_PORT, 2),
+        1: MappedDevice(IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1)),
+        2: MappedDevice(IPv4SocketAddress("10.0.0.2", BACNET_PORT, 2)),
     }
 
 
@@ -95,21 +98,25 @@ def test_parse_ip_mapping_file_errors(tmp_path: Path, content: str, error: str):
         parse_ip_mapping_file(path)
 
 
-def test_parse_device_descriptions(tmp_path: Path):
-    """Devices with a blank description are left out"""
+def test_parse_ip_mapping_file_descriptions(tmp_path: Path):
     path = write_csv(
         tmp_path,
         "device,ip, description\n1,10.0.0.1, Chiller #1 \n2,10.0.0.2,\n,\n",
     )
 
-    assert parse_device_descriptions(path) == {1: "Chiller #1"}
+    assert {
+        device: mapped.description
+        for device, mapped in parse_ip_mapping_file(path).items()
+    } == {1: "Chiller #1", 2: ""}
 
 
-def test_parse_device_descriptions_example():
-    """The example device's description is blank"""
-    path = str(EXAMPLES_DIR / "device_ip_mapping.csv")
+@pytest.mark.parametrize(
+    "description, name", [("Chiller #1", "device 1 (Chiller #1)"), ("", "device 1")]
+)
+def test_mapped_device_name(description: str, name: str):
+    address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1)
 
-    assert parse_device_descriptions(path) == {}
+    assert str(MappedDevice(address, description)) == name
 
 
 def test_parse_ede_uses_ip_mapping():
@@ -117,7 +124,7 @@ def test_parse_ede_uses_ip_mapping():
 
     entries = parse_ede(
         str(EDE_FILE),
-        {EXAMPLE_DEVICE: address},
+        {EXAMPLE_DEVICE: MappedDevice(address)},
     )
 
     assert entries
@@ -125,6 +132,7 @@ def test_parse_ede_uses_ip_mapping():
 
 
 EXAMPLE_ADDRESS = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
+EXAMPLE_MAPPING = {EXAMPLE_DEVICE: MappedDevice(EXAMPLE_ADDRESS)}
 
 
 def existing_entry(object_type: int, instance: int, pv_name: str) -> PvMappingEntry:
@@ -147,7 +155,7 @@ def test_parse_ede_gives_new_objects_their_device_description():
     already known is given the device's description"""
     existing = [existing_entry(0, 99, "SV-BM-EHAHU-10:GF:GIZ:TEMP")]
 
-    entries = parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)
+    entries = parse_ede(str(EDE_FILE), EXAMPLE_MAPPING, existing)
 
     assert sorted((entry.pv_name, entry.device_description) for entry in entries) == [
         ("SV-BM-EHAHU-10:GF:GIZ:AI6", "Gizmo"),
@@ -158,7 +166,7 @@ def test_parse_ede_gives_new_objects_their_device_description():
 
 def test_parse_ede_gives_new_devices_their_description():
     entries = parse_ede(
-        str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, (), {EXAMPLE_DEVICE: "Gizmo"}
+        str(EDE_FILE), {EXAMPLE_DEVICE: MappedDevice(EXAMPLE_ADDRESS, "Gizmo")}
     )
 
     assert {entry.device_description for entry in entries} == {"Gizmo"}
@@ -174,9 +182,8 @@ def test_parse_ede_keeps_the_description_of_known_devices():
 
     entries = parse_ede(
         str(EDE_FILE),
-        {EXAMPLE_DEVICE: EXAMPLE_ADDRESS},
+        {EXAMPLE_DEVICE: MappedDevice(EXAMPLE_ADDRESS, "Gizmo")},
         existing,
-        {EXAMPLE_DEVICE: "Gizmo"},
     )
 
     assert {entry.device_description for entry in entries} == {""}
@@ -197,14 +204,14 @@ def test_parse_ede_rejects_objects_already_known():
         )
         + "$",
     ):
-        parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)
+        parse_ede(str(EDE_FILE), EXAMPLE_MAPPING, existing)
 
 
 def test_parse_ede_unmapped_device():
     with pytest.raises(IpMappingError, match=rf"\[{EXAMPLE_DEVICE}\]"):
         parse_ede(
             str(EDE_FILE),
-            {1: IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1)},
+            {1: MappedDevice(IPv4SocketAddress("10.0.0.1", BACNET_PORT, 1))},
         )
 
 
@@ -372,7 +379,7 @@ def test_parse_ede_duplicate_pv_names(tmp_path: Path):
     ):
         parse_ede(
             path,
-            {EXAMPLE_DEVICE: address},
+            {EXAMPLE_DEVICE: MappedDevice(address)},
         )
 
 
@@ -388,7 +395,7 @@ def test_parse_ede_pv_name_starting_another(tmp_path: Path):
     )
     address = IPv4SocketAddress("10.0.0.1", BACNET_PORT, EXAMPLE_DEVICE)
 
-    entries = parse_ede(path, {EXAMPLE_DEVICE: address})
+    entries = parse_ede(path, {EXAMPLE_DEVICE: MappedDevice(address)})
 
     assert [entry.pv_name for entry in entries] == [
         "SV-BM-EHAHU-10:GF:GIZ:AO4",
@@ -415,4 +422,4 @@ def test_parse_ede_pv_names_that_cannot_be_served():
         )
         + "$",
     ):
-        parse_ede(str(EDE_FILE), {EXAMPLE_DEVICE: EXAMPLE_ADDRESS}, existing)
+        parse_ede(str(EDE_FILE), EXAMPLE_MAPPING, existing)

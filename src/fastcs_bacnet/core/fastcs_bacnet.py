@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import cast
@@ -22,6 +22,7 @@ from fastcs_bacnet.core.FastCS.statistics_controller import (
     STATISTICS_NAME,
     StatisticsController,
 )
+from fastcs_bacnet.core.ip_mapping import MappedDevice
 from fastcs_bacnet.core.pv_mapping import PvMappingEntry, pv_names_dict
 from fastcs_bacnet.core.served_names import (
     check_not_under_ioc_name,
@@ -55,6 +56,7 @@ async def fastcs_bacnet(
     bacnet_address: IPv4Interface | None = None,
     screens_dir: Path = DEFAULT_SCREENS_DIR,
     ioc_name: str = DEFAULT_IOC_NAME,
+    ip_mapping: Mapping[int, MappedDevice] | None = None,
 ):
     """
     Runs the fastcs-bacnet application on the passed in subscriptions
@@ -74,6 +76,10 @@ async def fastcs_bacnet(
     ioc_name: The IOC's name, a device name in the DLS naming convention. Its
         statistics PVs are served as <ioc_name>:STATS:..., so no PV in
         entries may start with <ioc_name>:
+    ip_mapping: Each device's address and description, by its instance, from the
+        Device to IP mapping file, which lists every device served or to be
+        served. They name the device that sent each packet that cannot be
+        decoded, in the log.
 
     A PV name FastCS cannot serve is served as an alias of a record with a
     generated name (see plan_served_names), which is the name the screens show.
@@ -123,7 +129,11 @@ async def fastcs_bacnet(
             + (" (random)" if device_id is None else "")
             + f" at {host}:{port}"
         )
-        bacnet_client = BacnetClient(bac0, initial_subscriptions=subscriptions)
+        bacnet_client = BacnetClient(
+            bac0,
+            initial_subscriptions=subscriptions,
+            ip_mapping=ip_mapping,
+        )
         gui_options = EpicsGUIOptions(output_dir=screens_dir, title="BMS GUIs")
         epics_ca = EpicsCATransport(
             epicsca=EpicsCAOptions(aliases=dict(served_names.aliases)),

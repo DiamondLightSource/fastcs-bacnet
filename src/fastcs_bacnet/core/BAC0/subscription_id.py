@@ -64,6 +64,12 @@ class SubscriptionID:
     socket_address: IPv4SocketAddress
     object_id: ObjectIdentifier
 
+    def __str__(self):
+        return (
+            f"{self.object_id.object_type},{self.object_id.object_instance} on "
+            f"device {self.socket_address.device_instance} at {self.socket_address}"
+        )
+
 
 @dataclass
 class PVNode:

@@ -576,12 +576,21 @@ async def test_retries_continue_after_an_error(
 # Hearing I-Ams from devices
 
 
+class FakeServiceAccessPoint:
+    """Stands in for the BACpypes3 application's service access point, which
+    decodes the packets the application receives"""
+
+    async def confirmation(self, pdu) -> None:
+        pass
+
+
 class FakeApp:
     """Stands in for the BACpypes3 application, recording the I-Ams its own
     processing is given"""
 
     def __init__(self) -> None:
         self.processed: list[IAmRequest] = []
+        self.asap = FakeServiceAccessPoint()
 
     async def do_IAmRequest(self, apdu: IAmRequest) -> None:  # noqa: N802
         self.processed.append(apdu)

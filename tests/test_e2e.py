@@ -251,6 +251,7 @@ async def test_all_object_creation_subscription(
         (f"{IOC_NAME}:STATS:ActiveDevices", [5555, 5678, 8765]),
         (f"{IOC_NAME}:STATS:InactiveDevices", []),
         (f"{IOC_NAME}:STATS:ActiveSubscriptions", 54),
+        (f"{IOC_NAME}:STATS:UndecodablePackets", 0),
         # Don't check RunningTasks as it is a rather unstable number
         # (f"{IOC_NAME}:STATS:RunningTasks", 223),
     ]

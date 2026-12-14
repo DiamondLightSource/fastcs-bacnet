@@ -21,7 +21,6 @@ from fastcs.logging import LogLevel, configure_logging, logger
 from fastcs_bacnet.core.archiver import write_archiver_group
 from fastcs_bacnet.core.bacnet_address import device_id_from_ip
 from fastcs_bacnet.core.ca_server import restrict_ca_server
-from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.fastcs_bacnet import (
     DEFAULT_IOC_NAME,
     DEFAULT_SCREENS_DIR,
@@ -30,10 +29,7 @@ from fastcs_bacnet.core.fastcs_bacnet import (
     check_device_id,
     fastcs_bacnet,
 )
-from fastcs_bacnet.core.ip_mapping import (
-    parse_device_descriptions,
-    parse_ip_mapping_file,
-)
+from fastcs_bacnet.core.ip_mapping import parse_ip_mapping_file
 from fastcs_bacnet.core.local_address import find_local_address
 from fastcs_bacnet.core.pv_mapping import (
     PvMappingEntry,
@@ -229,6 +225,11 @@ def _network(value: str) -> IPv4Network:
 
 def _generate(arguments: Namespace) -> None:
     """Add the new objects in the EDE file to the mapping file, and report them"""
+    # Imported here, so serve does not import dls_bms, which only generate needs.
+    # dls_bms runs git to find its own version when imported, and the IOC's image
+    # has no git, so it would log a FileNotFoundError as the IOC starts.
+    from fastcs_bacnet.core.ede_parser import parse_ede
+
     mapping: Path = arguments.mapping
     ip_mapping = parse_ip_mapping_file(arguments.ip_mapping)
 
@@ -238,12 +239,7 @@ def _generate(arguments: Namespace) -> None:
     else:
         logger.warning(f"Mapping file {mapping} does not exist, so starting a new one")
 
-    new = parse_ede(
-        arguments.ede_file_path,
-        ip_mapping,
-        existing,
-        parse_device_descriptions(arguments.ip_mapping),
-    )
+    new = parse_ede(arguments.ede_file_path, ip_mapping, existing)
     entries = [*existing, *new]
     # serve would refuse to start, so stop before writing anything
     check_not_under_ioc_name((entry.pv_name for entry in entries), arguments.ioc_name)
@@ -320,6 +316,7 @@ def _serve(arguments: Namespace) -> None:
             bacnet_address=bacnet_address,
             screens_dir=arguments.screens_dir,
             ioc_name=arguments.ioc_name,
+            ip_mapping=ip_mapping,
         )
     )
 

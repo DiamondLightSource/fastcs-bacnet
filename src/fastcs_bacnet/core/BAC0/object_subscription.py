@@ -211,16 +211,11 @@ class ObjectSubscription:
         # BACnet errors from BACpypes3 are BaseExceptions, not Exceptions. Others
         # that are not Exceptions, e.g. KeyboardInterrupt, are left to propagate.
         except (ErrorRejectAbortNack, Exception) as e:
-            logger.exception(
-                f"Exception in {'' if subscribed else 'starting '}subscription for "
-                f"object {self._subscription_id.object_id.object_type},"
-                f"{self._subscription_id.object_id.object_instance}:"
-            )
             if subscribed:
                 self._error_after_subscribing = e
             else:
                 self._start_error = e
-            self._on_failed_subscription(not subscribed)
+            self._on_failed_subscription(not subscribed, e)
         finally:
             self._subscription_context = None
 
@@ -241,10 +236,9 @@ class ObjectSubscription:
             try:
                 await refresh_subscription()
             except (ErrorRejectAbortNack, Exception) as e:
-                logger.exception("Exception in renewing subscription: ")
                 self._renewal_error = e
                 self._stop()
-                self._on_failed_subscription(False)
+                self._on_failed_subscription(False, e)
 
         subscription_context.refresh_subscription = report_failed_refresh_subscription
 
@@ -253,18 +247,33 @@ class ObjectSubscription:
         if self._run_task is not None and not self._run_task.done():
             self._run_task.cancel()
 
-    def _on_failed_subscription(self, first_attempt: bool):
+    def _on_failed_subscription(
+        self, first_attempt: bool, error: BaseException | None = None
+    ):
         """
-        Called when subscription or resubscription fails
+        Called when subscription or resubscription fails, and logs it
 
         first_attempt: True on subscription and False on resubscription
+        error: what it failed with, if anything. A BACnet error from the device
+            (an Error, Reject or Abort PDU, such as no response) is expected, so
+            is a warning in one line; any other is an error, with its traceback.
         """
-        logger.warning(
-            f"{'Subscription' if first_attempt else 'Resubscription'} failed: "
-            f"{self._subscription_id}"
-        )
         self._subscription_status = SubscriptionStatus.INACTIVE
         self._inactive_reason = self._describe_failure(first_attempt)
+        message = (
+            f"{'Subscription' if first_attempt else 'Resubscription'} to "
+            f"{self._subscription_id} failed: {self._inactive_reason}"
+        )
+
+        if not first_attempt and self._renewal_error is not None:
+            renewal_error = self._renewal_error
+            message += f" ({type(renewal_error).__name__}: {renewal_error})"
+
+        if error is None or isinstance(error, ErrorRejectAbortNack):
+            logger.warning(message)
+        else:
+            logger.opt(exception=error).error(message)
+
         if first_attempt:
             self._first_response.set()
 

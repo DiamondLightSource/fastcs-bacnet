@@ -164,9 +164,9 @@ async def setup(
 
         on_failed = setup.subscription._on_failed_subscription
 
-        def record_failure(first_attempt: bool):
+        def record_failure(first_attempt: bool, error: BaseException | None = None):
             setup.failures.append(first_attempt)
-            on_failed(first_attempt)
+            on_failed(first_attempt, error)
 
         setup.subscription._on_failed_subscription = record_failure  # type: ignore[method-assign]
 

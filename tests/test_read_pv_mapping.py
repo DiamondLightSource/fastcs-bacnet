@@ -10,7 +10,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
-from fastcs_bacnet.core.ip_mapping import BACNET_PORT, IpMappingError
+from fastcs_bacnet.core.ip_mapping import BACNET_PORT, IpMappingError, MappedDevice
 from fastcs_bacnet.core.pv_mapping import (
     PvMappingEntry,
     PvMappingFileError,
@@ -26,9 +26,10 @@ IFM_HEADINGS = (
 )
 
 
-def ip_mapping(*devices: int) -> dict[int, IPv4SocketAddress]:
+def ip_mapping(*devices: int) -> dict[int, MappedDevice]:
     return {
-        device: IPv4SocketAddress("10.0.0.1", BACNET_PORT, device) for device in devices
+        device: MappedDevice(IPv4SocketAddress("10.0.0.1", BACNET_PORT, device))
+        for device in devices
     }
 
 

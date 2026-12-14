@@ -20,7 +20,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import IPv4SocketAddress
 from fastcs_bacnet.core.ede_parser import parse_ede
 from fastcs_bacnet.core.ip_mapping import (
     BACNET_PORT,
-    parse_device_descriptions,
+    MappedDevice,
     parse_ip_mapping_file,
 )
 
@@ -184,12 +184,12 @@ def test_write_ip_mapping_is_read_by_fastcs_bacnet(tmp_path: Path):
     write_ip_mapping(devices, path)
 
     assert parse_ip_mapping_file(str(path)) == {
-        193: IPv4SocketAddress("192.168.4.128", BACNET_PORT, 193),
-        194: IPv4SocketAddress("192.168.4.129", BACNET_PORT, 194),
-    }
-    assert parse_device_descriptions(str(path)) == {
-        193: "Chiller #1",
-        194: "Chiller #2",
+        193: MappedDevice(
+            IPv4SocketAddress("192.168.4.128", BACNET_PORT, 193), "Chiller #1"
+        ),
+        194: MappedDevice(
+            IPv4SocketAddress("192.168.4.129", BACNET_PORT, 194), "Chiller #2"
+        ),
     }
     assert path.read_text().splitlines() == [
         "device,ip,description",
@@ -262,11 +262,7 @@ def test_generated_files_are_read_by_fastcs_bacnet(tmp_path: Path):
 
     main([str(xml), "--ede", str(ede), "--ip-mapping", str(ip_mapping)])
 
-    entries = parse_ede(
-        str(ede),
-        parse_ip_mapping_file(str(ip_mapping)),
-        device_descriptions=parse_device_descriptions(str(ip_mapping)),
-    )
+    entries = parse_ede(str(ede), parse_ip_mapping_file(str(ip_mapping)))
     assert [
         (
             e.subscription_id.object_id.to_tuple(),

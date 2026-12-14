@@ -50,12 +50,12 @@ async def test_subscribing_to_non_existent_device(
         # few seconds to collect the log messages
         await asyncio.sleep(5)
 
+    # Reported in one line, without a traceback, as a device not responding is
+    # expected
     assert (
-        "Exception in starting subscription for object analog-output,2"
-        in loguru_caplog.text
+        f"Subscription to {fake_subscription} failed: no response" in loguru_caplog.text
     )
-
-    assert "bacpypes3.apdu.AbortPDU: no-response" in loguru_caplog.text
+    assert "Traceback" not in loguru_caplog.text
 
 
 @pytest.mark.xfail(reason="Waiting for fix for BAC0 #584", raises=AssertionError)
