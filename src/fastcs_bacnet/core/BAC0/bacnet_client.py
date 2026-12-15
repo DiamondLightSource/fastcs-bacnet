@@ -210,13 +210,6 @@ class BacnetClient:
             subscription_id.object_id
         )
 
-    def get_subscription_ids(self) -> set[SubscriptionID]:
-        subscription_ids: set[SubscriptionID] = set()
-        for device in self._devices.values():
-            subscription_ids = subscription_ids | device.get_subscription_ids()
-
-        return subscription_ids
-
     def get_devices(self) -> list[DeviceSubscription]:
         return list(self._devices.values())
 

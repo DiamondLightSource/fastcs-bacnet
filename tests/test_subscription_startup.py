@@ -116,10 +116,19 @@ def make_client(
     )
 
 
+def subscriptions(client: BacnetClient) -> list[ObjectSubscription]:
+    """Every subscription, on every device"""
+    return [
+        subscription
+        for device in client.get_devices()
+        for subscription in device.get_subscriptions()
+    ]
+
+
 def statuses(client: BacnetClient) -> dict[SubscriptionID, SubscriptionStatus]:
     return {
-        subscription_id: client.get_subscription(subscription_id).get_status()
-        for subscription_id in client.get_subscription_ids()
+        subscription.get_subscription_id(): subscription.get_status()
+        for subscription in subscriptions(client)
     }
 
 
@@ -429,8 +438,8 @@ async def test_device_statistics(scripted_starts, retry_intervals):
     client.get_subscription(renewal_fails)._on_failed_subscription(False)
 
     reasons = {
-        id: client.get_subscription(id).not_responding_reason()
-        for id in client.get_subscription_ids()
+        subscription.get_subscription_id(): subscription.not_responding_reason()
+        for subscription in subscriptions(client)
     }
     assert reasons == {
         responsive: None,

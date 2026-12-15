@@ -148,12 +148,6 @@ class DeviceSubscription:
         """When (time.time()) this started tracking the device"""
         return self._created
 
-    def get_subscription_ids(self) -> set[SubscriptionID]:
-        return {
-            subscription.get_subscription_id()
-            for subscription in self._object_subscriptions.values()
-        }
-
     def iam_received(self, device_instance: int):
         """
         Called for each I-Am from the device's address, which is left for
