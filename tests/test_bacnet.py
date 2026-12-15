@@ -36,7 +36,7 @@ async def test_subscribing_to_non_existent_device(
     object_instance = 2
 
     fake_subscription = SubscriptionID(
-        IPv4SocketAddress("localhost", unused_tcp_port_factory(), 555),
+        IPv4SocketAddress(BACNET_SERVER_IP, unused_tcp_port_factory(), 555),
         ObjectIdentifier(object_type, object_instance),
     )
 
@@ -74,7 +74,7 @@ async def test_responding_to_device_starting(
     port = unused_tcp_port_factory()
     device_id = 555
 
-    server_address = IPv4SocketAddress("localhost", port, device_id)
+    server_address = IPv4SocketAddress(BACNET_SERVER_IP, port, device_id)
     obj_id = ObjectIdentifier(object_type, object_instance)
     subscription = SubscriptionID(
         server_address,
@@ -112,10 +112,13 @@ async def test_responding_to_device_starting(
         # Give time for the subscription to retry after I-Am received
         await asyncio.sleep(2)
 
-    # Confirm I-Am was received
-    server_ipaddr = IPv4SocketAddress(BACNET_SERVER_IP, port, device_id)
-    assert f"Received I-Am from device {server_ipaddr}" in loguru_caplog.text
-    # And that we have the right value
-    assert present_values[-1] == approx(object_value)
-
-    await device.disconnect()
+    # Disconnected even when an assertion fails, as it does until BAC0 #584 is
+    # fixed, so its sockets are closed
+    try:
+        # Confirm I-Am was received
+        server_ipaddr = IPv4SocketAddress(BACNET_SERVER_IP, port, device_id)
+        assert f"Received I-Am from device {server_ipaddr}" in loguru_caplog.text
+        # And that we have the right value
+        assert present_values[-1] == approx(object_value)
+    finally:
+        await device.disconnect()
