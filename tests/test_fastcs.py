@@ -16,10 +16,6 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     sort_dict,
 )
 from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
-from fastcs_bacnet.core.FastCS.bacnet_attributes import (
-    AnalogAttributeIORef,
-    BinaryAttributeIORef,
-)
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import (
     BacnetSubController,
     InvalidObjectTypeError,
@@ -142,27 +138,27 @@ def test_sort_dict_lists_each_pv_name_that_starts_others(
     [
         (
             "analog-output",
-            (float, AnalogAttributeIORef, 1),
+            (float, 1),
         ),
         (
             "analog-input",
-            (float, AnalogAttributeIORef, 1),
+            (float, 1),
         ),
         (
             "analog-value",
-            (float, AnalogAttributeIORef, 1),
+            (float, 1),
         ),
         (
             "binary-output",
-            (bool, BinaryAttributeIORef, 1000),
+            (bool, 1000),
         ),
         (
             "binary-input",
-            (bool, BinaryAttributeIORef, 1000),
+            (bool, 1000),
         ),
         (
             "binary-value",
-            (bool, BinaryAttributeIORef, 1000),
+            (bool, 1000),
         ),
     ],
 )
@@ -179,9 +175,8 @@ def test_bacnet_subcontroller_create_attributes(
 
     assert attr.access_mode == "r"
     assert attr.dtype is attribute_expectation[0]
-    assert attr.io_ref == attribute_expectation[1](subs_id)
     assert isinstance(attr, ArchivedAttrR)
-    assert attr.archive_period == attribute_expectation[2]
+    assert attr.archive_period == attribute_expectation[1]
 
 
 # Test a few types we may someday support (multi-state-*), as well as a handful of other
@@ -224,7 +219,7 @@ def test_bacnet_subcontroller_serves_archived_attributes(
     for name, subs_id in (("Temp", analog), ("Run", binary)):
         attr = controller.attributes[name]
         assert isinstance(attr, ArchivedAttrR)
-        assert attr.io_ref == create_object_attribute(subs_id).io_ref
+        assert attr.dtype is create_object_attribute(subs_id).dtype
         assert attr.archive_period == create_object_attribute(subs_id).archive_period
 
 

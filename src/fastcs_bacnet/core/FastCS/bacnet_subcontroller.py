@@ -11,12 +11,6 @@ from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.object_subscription import ObjectSubscription
 from fastcs_bacnet.core.BAC0.subscription_id import PVNode, SubscriptionID
 from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
-from fastcs_bacnet.core.FastCS.bacnet_attributes import (
-    AnalogAttributeIO,
-    AnalogAttributeIORef,
-    BinaryAttributeIO,
-    BinaryAttributeIORef,
-)
 
 # Seconds between archived samples of each kind of object, as in the existing
 # BMS.grp. Binary objects change rarely, so are only sampled every 1000 s, but
@@ -62,12 +56,7 @@ class BacnetSubController(Controller):
         object_names: each object's BACnet name, which its PV's DESC is made
             from (see record_description). An object not in it has no DESC.
         """
-        super().__init__(
-            ios=[
-                AnalogAttributeIO(),
-                BinaryAttributeIO(),
-            ]
-        )
+        super().__init__()
 
         object_names = object_names or {}
         self.add_attributes(bacnet_client, node.suffix, object_names)
@@ -119,12 +108,12 @@ def record_description(object_name: str) -> str | None:
 def create_object_attribute(
     subscription_id: SubscriptionID,
     object_name: str = "",
-) -> (
-    ArchivedAttrR[float, AnalogAttributeIORef]
-    | ArchivedAttrR[bool, BinaryAttributeIORef]
-):
+) -> ArchivedAttrR[float] | ArchivedAttrR[bool]:
     """
     The attribute serving an object's present value
+
+    It has no IO: FastCS never reads the object itself, as the attribute is
+    updated by a CoV callback instead (see set_subscription_callback).
 
     Every object's PV is archived, with a period depending on its type. The
     Archiver group file (see archiver.py) takes each object's period from the
@@ -144,14 +133,12 @@ def create_object_attribute(
         return ArchivedAttrR(
             float,
             archive_period=ANALOG_ARCHIVE_PERIOD,
-            io_ref=AnalogAttributeIORef(subscription_id=subscription_id),
             **meta,
         )
     if object_type.startswith("binary"):
         return ArchivedAttrR(
             bool,
             archive_period=BINARY_ARCHIVE_PERIOD,
-            io_ref=BinaryAttributeIORef(subscription_id=subscription_id),
             **meta,
         )
     raise InvalidObjectTypeError(
