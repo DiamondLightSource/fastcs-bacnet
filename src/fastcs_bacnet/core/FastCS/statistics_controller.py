@@ -183,6 +183,16 @@ class StatisticsController(Controller):
 
         super().__init__()
 
+        # Added here, not declared on the class, as their shape is the number
+        # of devices
+        device_count = len(bacnet_client.get_devices())
+        self.add_attribute(
+            "active_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
+        )
+        self.add_attribute(
+            "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
+        )
+
         # A dict, not the ControllerVector itself, as assigning a controller to an
         # attribute registers it as a sub-controller under the attribute's name
         self._device_statistics = {
@@ -195,15 +205,6 @@ class StatisticsController(Controller):
                 self._device_statistics,
                 description="Statistics for each device, by device instance",
             ),
-        )
-
-    async def initialise(self):
-        device_count = len(self._bacnet_client.get_devices())
-        self.add_attribute(
-            "active_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
-        )
-        self.add_attribute(
-            "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
         )
 
     @scan(period=STATISTICS_PERIOD)

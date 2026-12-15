@@ -452,7 +452,6 @@ async def test_device_statistics(scripted_starts, retry_intervals):
     }
 
     statistics = StatisticsController(client)
-    await statistics.initialise()
     await statistics._update_attributes()
     device_a = statistics._device_statistics[DEVICE_A.device_instance]
     device_b = statistics._device_statistics[DEVICE_B.device_instance]
@@ -487,7 +486,6 @@ async def test_device_statistics_error_does_not_stop_other_devices(
     )
     await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     statistics = StatisticsController(client)
-    await statistics.initialise()
     device_a = statistics._device_statistics[DEVICE_A.device_instance]
     device_b = statistics._device_statistics[DEVICE_B.device_instance]
 
@@ -511,6 +509,22 @@ async def test_device_statistics_error_does_not_stop_other_devices(
         in loguru_caplog.text
     )
     assert "RuntimeError: statistics failed" in loguru_caplog.text
+
+
+async def test_statistics_lists_of_devices_hold_every_device(scripted_starts):
+    """They exist from construction, with room for every device"""
+    client = make_client(
+        scripted_starts,
+        {
+            subscription_id(DEVICE_A, 0): RESPONDS,
+            subscription_id(DEVICE_B, 0): RESPONDS,
+        },
+    )
+
+    statistics = StatisticsController(client)
+
+    assert statistics.active_devices.meta["shape"] == (2,)
+    assert statistics.inactive_devices.meta["shape"] == (2,)
 
 
 STATISTICS_ATTRIBUTES = {
@@ -547,7 +561,6 @@ async def test_statistics_update_every_attribute(scripted_starts, retry_interval
     )
     await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     statistics = StatisticsController(client)
-    await statistics.initialise()
 
     # Each attribute updated, by its name and the device it is about (None if none)
     updated: set[tuple[int | None, str]] = set()
