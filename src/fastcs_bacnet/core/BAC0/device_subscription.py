@@ -185,7 +185,7 @@ class DeviceSubscription:
                 # One pass after the other, with no retry between them
                 async with self._start_lock:
                     if await self._for_each_subscription(
-                        SubscriptionStatus.ACTIVE, renew
+                        SubscriptionStatus.ACTIVE, ObjectSubscription.renew
                     ):
                         await self._for_each_subscription(
                             SubscriptionStatus.INACTIVE,
@@ -312,8 +312,3 @@ class DeviceSubscription:
             return not subscription.device_unreachable()
 
         return start
-
-
-async def renew(subscription: ObjectSubscription) -> bool:
-    """The step that renews a subscription, see ObjectSubscription.renew"""
-    return await subscription.renew()
