@@ -61,9 +61,9 @@ class BacnetSubController(Controller):
         self.add_attributes(bacnet_client, node.suffix, object_names)
 
         # Create subcontrollers
-        for device_name, child_node in node.children.items():
+        for part, child_node in node.children.items():
             controller = BacnetSubController(bacnet_client, child_node, object_names)
-            self.add_sub_controller(device_name, controller)
+            self.add_sub_controller(part, controller)
 
     def add_attributes(
         self,
