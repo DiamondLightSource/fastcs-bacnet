@@ -25,8 +25,9 @@ MAX_DESCRIPTION_LENGTH = MAX_STRING_SIZE - 1
 OBJECT_NAME_SEPARATOR = "'"
 
 
-class InvalidObjectTypeError(Exception):
-    pass
+class InvalidObjectTypeError(ValueError):
+    """Raised when an object is not of a type that can be served: only analog
+    and binary objects are"""
 
 
 class BacnetSubController(Controller):
@@ -142,8 +143,8 @@ def create_object_attribute(
             **meta,
         )
     raise InvalidObjectTypeError(
-        f"Bacnet object type was not recognised by BacnetSubcontroller "
-        f"object type: {object_type}"
+        f"Cannot serve {subscription_id}: object type {object_type} is not "
+        "analog or binary"
     )
 
 
