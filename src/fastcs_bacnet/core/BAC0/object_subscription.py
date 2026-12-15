@@ -48,18 +48,18 @@ class ObjectSubscription:
 
     def __init__(
         self,
-        bacnet_client: lite,
+        bac0: lite,
         subscription_id: SubscriptionID,
         lifetime: int = 3600,
     ):
         """
         Initialises variables and starts a subscription to a bacnet object
 
-        bacnet_client: BAC0 bacnet device that can interact with bacnet objects
+        bac0: The BAC0 application BACnet is sent and received with
         subscription_id: dataclass used to identify an object on a bacnet device
         lifetime: length of subscription (in seconds)
         """
-        self._bacnet_client = bacnet_client
+        self._bac0 = bac0
         self._subscription_id = subscription_id
         self._lifetime = lifetime
         self.cov_callback_holder = CovCallbackHolder()
@@ -188,7 +188,7 @@ class ObjectSubscription:
         change_of_value context closes the subscription in BACpypes3, so updates
         for it are no longer received.
         """
-        app = self._bacnet_client.this_application.app
+        app = self._bac0.this_application.app
         subscribed = False
         try:
             # BACpypes3 chooses a process identifier not in use for the device

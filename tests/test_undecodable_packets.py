@@ -198,7 +198,7 @@ async def test_decoding_errors_are_reported_not_raised(
     client = client_raising(InvalidTag("invalid tag encoding"))
     pdu = MagicMock(pduSource="192.168.4.1", pduData=bytearray(BAD_IAM))
 
-    await client._bacnet_client.this_application.app.asap.confirmation(pdu)
+    await client._bac0.this_application.app.asap.confirmation(pdu)
 
     assert client.get_undecodable_packet_count() == 1
     # The data as received, not what decoding left of it
@@ -211,7 +211,7 @@ async def test_other_errors_are_not_caught():
     pdu = MagicMock(pduSource="192.168.4.1", pduData=bytearray(BAD_IAM))
 
     with pytest.raises(RuntimeError, match="bug"):
-        await client._bacnet_client.this_application.app.asap.confirmation(pdu)
+        await client._bac0.this_application.app.asap.confirmation(pdu)
     assert client.get_undecodable_packet_count() == 0
 
 

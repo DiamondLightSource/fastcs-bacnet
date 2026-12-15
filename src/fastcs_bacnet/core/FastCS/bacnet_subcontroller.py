@@ -49,8 +49,7 @@ class BacnetSubController(Controller):
         Links each attribute to its object's CoV updates, so the attribute is
         updated with the object's present value
 
-        bacnet_client: NOT a BAC0.lite object but a BacnetClient object, holding the
-            subscriptions to the objects
+        bacnet_client: holds the subscriptions to the objects
         node: the node of the PV name tree (see sort_dict) for this controller. Its
             suffix maps the last part of each PV name here to the object's
             SubscriptionID, and its children are the nodes for the sub-controllers

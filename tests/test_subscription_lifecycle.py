@@ -74,7 +74,7 @@ class Setup:
     @property
     def contexts(self) -> dict:
         """Subscriptions BACpypes3 is holding open, by address and process id"""
-        return self.client._bacnet_client.this_application.app._cov_contexts  # type: ignore[attr-defined]
+        return self.client._bac0.this_application.app._cov_contexts  # type: ignore[attr-defined]
 
 
 def make_server(port: int) -> Device:

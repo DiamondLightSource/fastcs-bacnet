@@ -640,7 +640,7 @@ async def deliver_iam(
 
 def fake_app(client: BacnetClient) -> FakeApp:
     """The FakeApp make_client gave the client"""
-    return cast(FakeApp, client._bacnet_client.this_application.app)
+    return cast(FakeApp, client._bac0.this_application.app)
 
 
 async def test_iams_are_still_processed_by_bacpypes3(scripted_starts):

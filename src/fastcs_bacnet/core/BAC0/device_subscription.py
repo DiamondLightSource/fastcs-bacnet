@@ -62,7 +62,7 @@ class DeviceSubscription:
 
     def __init__(
         self,
-        bacnet_client: lite,
+        bac0: lite,
         socket_address: IPv4SocketAddress,
         initial_update_timeout: float = 30.0,
     ):
@@ -70,7 +70,7 @@ class DeviceSubscription:
         Initialises variables and starts the I-Am handling and retry processes.
         BacnetClient passes on the device's I-Ams, see iam_received.
 
-        bacnet_client: BAC0 device object for listening to Bacnet network
+        bac0: The BAC0 application BACnet is sent and received with
         socket_address: Address of the device this object represents
         initial_update_timeout: Longest time (in seconds) to wait for the first
             update from a subscription before starting the next one. It should
@@ -78,7 +78,7 @@ class DeviceSubscription:
             times retries), so that an unreachable device is noticed.
         """
 
-        self._bacnet_client = bacnet_client
+        self._bac0 = bac0
         self._socket_address = socket_address
         self._initial_update_timeout = initial_update_timeout
         self._object_subscriptions = {}
@@ -113,7 +113,7 @@ class DeviceSubscription:
         subscription_id = SubscriptionID(self._socket_address, object_id)
 
         object_subscription = ObjectSubscription(
-            self._bacnet_client,
+            self._bac0,
             subscription_id,
             lifetime=lifetime,
         )
