@@ -40,7 +40,7 @@ class BacnetSubController(Controller):
         self,
         bacnet_client: BacnetClient,
         node: PVNode,
-        object_names: Mapping[SubscriptionID, str] | None = None,
+        object_names: Mapping[SubscriptionID, str],
     ):
         """
         Creates an attribute for each PV at this level of the PV name tree, and a
@@ -59,7 +59,6 @@ class BacnetSubController(Controller):
         """
         super().__init__()
 
-        object_names = object_names or {}
         self.add_attributes(bacnet_client, node.suffix, object_names)
 
         # Create subcontrollers

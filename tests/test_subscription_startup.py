@@ -112,6 +112,7 @@ def make_client(
     return BacnetClient(
         bac0,
         initial_subscriptions=list(behaviours),
+        ip_mapping={},
         initial_update_timeout=TIMEOUT,
     )
 

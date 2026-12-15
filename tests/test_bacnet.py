@@ -44,6 +44,7 @@ async def test_subscribing_to_non_existent_device(
         bacnet_client = BacnetClient(
             bac0,
             initial_subscriptions=[fake_subscription],
+            ip_mapping={},
         )
         await asyncio.wait_for(bacnet_client.start_subscriptions(), START_TIMEOUT)
         # While the timeout does happen a quicker than this, loguru seems to need a
@@ -92,7 +93,10 @@ async def test_responding_to_device_starting(
 
     async with bac0_client(json_file=bac0_config_reduce_apdu_retries) as bac0:
         bacnet_client = BacnetClient(
-            bac0, initial_subscriptions=[subscription], subscription_lifetime=5
+            bac0,
+            initial_subscriptions=[subscription],
+            ip_mapping={},
+            subscription_lifetime=5,
         )
         present_values = []
 

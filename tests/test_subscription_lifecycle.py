@@ -148,6 +148,7 @@ async def setup(
         client = BacnetClient(
             bac0,
             initial_subscriptions=[subscription_id],
+            ip_mapping={},
             subscription_lifetime=lifetime,
             initial_update_timeout=INITIAL_UPDATE_TIMEOUT,
         )

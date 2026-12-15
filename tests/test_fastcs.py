@@ -214,7 +214,7 @@ def test_bacnet_subcontroller_serves_archived_attributes(
     binary = subs_id_factory("binary-input")
     node = PVNode(suffix={"Temp": analog, "Run": binary})
 
-    controller = BacnetSubController(MagicMock(BacnetClient), node)
+    controller = BacnetSubController(MagicMock(BacnetClient), node, {})
 
     for name, subs_id in (("Temp", analog), ("Run", binary)):
         attr = controller.attributes[name]

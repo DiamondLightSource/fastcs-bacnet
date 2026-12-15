@@ -56,7 +56,7 @@ async def fastcs_bacnet(
     bacnet_address: IPv4Interface | None = None,
     screens_dir: Path = DEFAULT_SCREENS_DIR,
     ioc_name: str = DEFAULT_IOC_NAME,
-    ip_mapping: Mapping[int, MappedDevice] | None = None,
+    ip_mapping: Mapping[int, MappedDevice],
 ):
     """
     Runs the fastcs-bacnet application on the passed in subscriptions

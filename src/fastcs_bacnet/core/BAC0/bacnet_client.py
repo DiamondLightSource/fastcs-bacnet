@@ -1,6 +1,6 @@
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import cast
 
 from BAC0 import lite
@@ -38,26 +38,27 @@ class BacnetClient:
     def __init__(
         self,
         bacnet_client: lite,
-        initial_subscriptions: list[SubscriptionID] | None = None,
+        *,
+        initial_subscriptions: Iterable[SubscriptionID],
+        ip_mapping: Mapping[int, MappedDevice],
         subscription_lifetime: int = 3600,
         initial_update_timeout: float = 30.0,
-        ip_mapping: Mapping[int, MappedDevice] | None = None,
     ):
         """
         bacnet_client: BAC0 object used to interact with actual bacnet objects
         initial_subscriptions: The subscriptions that are created on construction
             Subscriptions are NOT automatically started after being created,
             a start_subscriptions() call must be made
+        ip_mapping: Each device's address and description, by its instance, from
+            the Device to IP mapping file, which lists every device served or to
+            be served. Packets that cannot be decoded are reported with the
+            device that sent them, or as from a device not in it.
         subscription_lifetime: Time that subscriptions last (in seconds)
             This WILL affect the amount of traffic on the network (a message
            must be sent to renew the subscription) and so should be set to 1+ hours
         initial_update_timeout: Longest time (in seconds) to wait for the first
             update from a subscription before starting the next one on the same
             device. See DeviceSubscription.
-        ip_mapping: Each device's address and description, by its instance, from
-            the Device to IP mapping file, which lists every device served or to
-            be served. Packets that cannot be decoded are reported with the
-            device that sent them, or as from a device not in it.
         """
         self._subscription_lifetime = subscription_lifetime
         self._initial_update_timeout = initial_update_timeout
@@ -68,15 +69,14 @@ class BacnetClient:
         self._undecodable_packets = UndecodablePackets(
             {
                 str(_address(device.socket_address)): str(device)
-                for device in (ip_mapping or {}).values()
+                for device in ip_mapping.values()
             }
         )
         self._hook_iam_processing()
         self._hook_packet_decoding()
 
-        if initial_subscriptions is not None:
-            for subscription_id in initial_subscriptions:
-                self.add_subscription(subscription_id)
+        for subscription_id in initial_subscriptions:
+            self.add_subscription(subscription_id)
 
     def add_subscription(
         self,

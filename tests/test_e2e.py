@@ -136,6 +136,7 @@ async def fastcs_application(
             device_id=IOC_DEVICE_ID,
             bacnet_address=IOC_BACNET_ADDRESS,
             screens_dir=screens_dir,
+            ip_mapping={},
         )
     )
     yield
@@ -302,6 +303,7 @@ async def test_pv_names_under_the_ioc_name_are_rejected():
             await fastcs_bacnet(
                 [mapping_entry(subscription_id, f"{IOC_NAME}:GF:AI1")],
                 device_id=IOC_DEVICE_ID,
+                ip_mapping={},
             )
 
 
@@ -318,4 +320,5 @@ async def test_invalid_device_ids_are_rejected(device_id: int):
             await fastcs_bacnet(
                 [mapping_entry(subscription_id, "SV-BM-TEST-01:GF:AI1")],
                 device_id=device_id,
+                ip_mapping={},
             )
