@@ -2,6 +2,7 @@
 
 import asyncio
 from enum import Enum
+from typing import cast
 
 from BAC0 import lite
 from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
@@ -203,7 +204,10 @@ class ObjectSubscription:
             async with app.change_of_value(
                 Address(str(self._subscription_id.socket_address)),
                 # BACpypes3 makes its types with a metaclass pyright does not follow
-                ObjectIdentifier(self._subscription_id.object_id.to_tuple()),  # type: ignore[arg-type]
+                cast(
+                    ObjectIdentifier,
+                    ObjectIdentifier(self._subscription_id.object_id.to_tuple()),
+                ),
                 issue_confirmed_notifications=False,
                 lifetime=self._lifetime,
             ) as subscription_context:
