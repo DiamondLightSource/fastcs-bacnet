@@ -84,6 +84,7 @@ class ObjectSubscription:
         self._first_response.clear()
         self._start_error = None
         self._error_after_subscribing = None
+        self._renewal_error = None
 
         self._make_new_subscription_object()
         return True

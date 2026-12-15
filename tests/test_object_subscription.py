@@ -260,6 +260,31 @@ async def test_failure_after_subscribing_is_reported_as_such():
     assert app.open == []
 
 
+async def test_failure_after_a_restart_does_not_report_an_earlier_renewal_error(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.refresh_error = AbortPDU(reason=AbortReason.noResponse)
+    await context.refresh_subscription()
+    await settle()
+
+    # Restarted after the failed renewal, it then fails for another reason
+    assert subscription.start_subscription_with_state(SubscriptionStatus.INACTIVE)
+    await settle()
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+    await settle()
+
+    last_message = loguru_caplog.records[-1].getMessage().splitlines()[0]
+    assert "ValueError: bad value" in last_message
+    assert "AbortPDU" not in last_message
+
+
 # How SUBSCRIPTION_ID appears in log messages
 SUBSCRIPTION_NAME = "analog-input,0 on device 1 at 10.0.0.1:47808"
 
