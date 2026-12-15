@@ -158,7 +158,8 @@ class StatisticsController(Controller):
         int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
     )
     # Count of the packets received that could not be decoded, so were ignored,
-    # since the IOC started (see undecodable_packets.py)
+    # since the IOC started, other than private transfers (see
+    # undecodable_packets.py)
     undecodable_packets = ArchivedAttrR(
         int, limits=COUNT_LIMITS, archive_period=STATISTICS_PERIOD
     )

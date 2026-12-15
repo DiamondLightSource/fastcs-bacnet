@@ -7,6 +7,12 @@ error ends the task BACpypes3 started for the packet, so asyncio prints its
 whole traceback ("Task exception was never retrieved"), without saying which
 device sent it. They are reported here instead: in one line, with the sender,
 the kind of message and its bytes, at most once an hour for each sender.
+
+The exception is an unconfirmed private transfer. Its parameters are defined by
+its vendor, which need not encode them as BACnet does: the Siemens PXC
+controllers each broadcast one regularly (an "identification" record) that
+BACpypes3 cannot decode. They are never meant for the IOC, so failing to decode
+one is not a problem: they are only logged at debug level, and not counted.
 """
 
 import time
@@ -53,6 +59,15 @@ _APDU_TYPE_NAMES = {
 # Set in the first byte of a confirmed request or complex ack if it is segmented,
 # which adds two bytes before the service choice
 _SEGMENTED = 0x08
+
+
+def is_private_transfer(data: bytes) -> bool:
+    """Whether an APDU is an unconfirmed private transfer, from its first bytes"""
+    return (
+        len(data) > 1
+        and data[0] >> 4 == UnconfirmedRequestPDU.pduType
+        and data[1] == UnconfirmedServiceChoice.unconfirmedPrivateTransfer
+    )
 
 
 def describe_apdu(data: bytes) -> str:
@@ -106,7 +121,8 @@ class UndecodablePackets:
 
     The first from each sender is logged as a warning, with its contents; after
     that, at most one warning every report_interval seconds, with the count since
-    the last.
+    the last. Unconfirmed private transfers are only logged at debug level, and
+    not counted (see the module's docstring).
     """
 
     def __init__(
@@ -149,6 +165,14 @@ class UndecodablePackets:
         data: the packet's APDU, as received
         error: why it could not be decoded
         """
+        if is_private_transfer(data):
+            logger.debug(
+                f"Cannot decode an unconfirmed private transfer from "
+                f"{self._describe(sender)}, so it is ignored: "
+                f"{type(error).__name__}: {error}, data {data.hex()}"
+            )
+            return
+
         now = self._clock()
         known = self._senders.setdefault(sender, _Sender(last_report=now))
         known.count += 1

@@ -281,7 +281,10 @@ subscription request at a time. It serves:
     from each sender, with its contents, and then at most one an hour, with a
     count. Each names the device that sent them, with its description, from the
     Device to IP mapping file, or says the sender is not in that file, so is
-    not a device the IOC serves;
+    not a device the IOC serves. Unconfirmed private transfers are not counted,
+    and only logged at debug level: their contents are defined by each vendor,
+    and are never meant for the IOC (the Siemens PXC controllers each broadcast
+    one regularly that cannot be decoded);
   - for each device, under `Device:<device instance>:`, `LastContact`,
     `SecondsSinceContact`, `CountNotResponding` and `NotResponding` (which objects
     are not sending updates, and why).
