@@ -513,6 +513,63 @@ async def test_device_statistics_error_does_not_stop_other_devices(
     assert "RuntimeError: statistics failed" in loguru_caplog.text
 
 
+STATISTICS_ATTRIBUTES = {
+    "total_subscriptions",
+    "active_subscriptions",
+    "inactive_subscriptions",
+    "total_devices",
+    "count_active_devices",
+    "active_devices",
+    "count_inactive_devices",
+    "inactive_devices",
+    "running_tasks",
+    "undecodable_packets",
+}
+DEVICE_STATISTICS_ATTRIBUTES = {
+    "last_contact",
+    "seconds_since_contact",
+    "count_not_responding",
+    "not_responding",
+}
+
+
+async def test_statistics_update_every_attribute(scripted_starts, retry_intervals):
+    """A value an attribute refuses would stop it, and those after it, updating
+    on every scan. Both devices are active, so the list of inactive devices is
+    empty, and device B has an object not responding."""
+    client = make_client(
+        scripted_starts,
+        {
+            subscription_id(DEVICE_A, 0): RESPONDS,
+            subscription_id(DEVICE_B, 0): RESPONDS,
+            subscription_id(DEVICE_B, 1): REJECTED,
+        },
+    )
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
+    statistics = StatisticsController(client)
+    await statistics.initialise()
+
+    # Each attribute updated, by its name and the device it is about (None if none)
+    updated: set[tuple[int | None, str]] = set()
+    controllers = {None: statistics, **statistics._device_statistics}
+    for device, controller in controllers.items():
+        for name, attribute in controller.attributes.items():
+
+            async def update(value, key=(device, name), original=attribute.update):
+                await original(value)
+                updated.add(key)
+
+            attribute.update = update  # type: ignore[method-assign]
+
+    await statistics._update_attributes()
+
+    assert updated == {(None, name) for name in STATISTICS_ATTRIBUTES} | {
+        (device, name)
+        for device in (DEVICE_A.device_instance, DEVICE_B.device_instance)
+        for name in DEVICE_STATISTICS_ATTRIBUTES
+    }
+
+
 def test_summarise_not_responding_keeps_short_lists():
     descriptions = ["analog-input:1 no response", "analog-input:2 renewal failed"]
 

@@ -250,24 +250,18 @@ class StatisticsController(Controller):
         running_tasks = len(asyncio.all_tasks())
         undecodable_packets = self._bacnet_client.get_undecodable_packet_count()
 
-        # This is probably overkill, could just await each in turn
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(self.running_tasks.update(running_tasks))
-            tg.create_task(self.undecodable_packets.update(undecodable_packets))
-            tg.create_task(self.total_subscriptions.update(total_subscriptions))
-            tg.create_task(self.active_subscriptions.update(active_subscriptions))
-            tg.create_task(self.inactive_subscriptions.update(inactive_subscriptions))
-            tg.create_task(self.total_devices.update(device_count))
-            tg.create_task(self.count_active_devices.update(count_active_devices))
-            # Arrays of the attributes' dtype, as an empty list would be float64,
-            # which FastCS will not cast to int32
-            tg.create_task(
-                self.active_devices.update(numpy.array(active_devices, numpy.int32))
-            )
-            tg.create_task(self.count_inactive_devices.update(count_inactive_devices))
-            tg.create_task(
-                self.inactive_devices.update(numpy.array(inactive_devices, numpy.int32))
-            )
+        await self.running_tasks.update(running_tasks)
+        await self.undecodable_packets.update(undecodable_packets)
+        await self.total_subscriptions.update(total_subscriptions)
+        await self.active_subscriptions.update(active_subscriptions)
+        await self.inactive_subscriptions.update(inactive_subscriptions)
+        await self.total_devices.update(device_count)
+        await self.count_active_devices.update(count_active_devices)
+        # Arrays of the attributes' dtype, as an empty list would be float64,
+        # which FastCS will not cast to int32
+        await self.active_devices.update(numpy.array(active_devices, numpy.int32))
+        await self.count_inactive_devices.update(count_inactive_devices)
+        await self.inactive_devices.update(numpy.array(inactive_devices, numpy.int32))
 
         now = time.time()
         for device_instance, device_statistics in self._device_statistics.items():
