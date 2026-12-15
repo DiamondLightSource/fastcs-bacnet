@@ -140,7 +140,7 @@ $ fastcs-bacnet generate gizmo_mapping.csv \
     src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx \
     --archiver-out BMS.grp
 W Mapping file gizmo_mapping.csv does not exist, so starting a new one
-I Wrote Archiver group of 11 PVs to BMS.grp
+I Wrote Archiver group of 12 PVs to BMS.grp
 I Added 3 new object(s) to gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
 I New PV SV-BM-EHAHU-10:GF:GIZ:AI6 for device 2098177 object 0:6 (DH'GF'Giz'AI6)
 I New PV SV-BM-EHAHU-10:GF:GIZ:AO4 for device 2098177 object 1:4 (DH'GF'Giz'AO4)
