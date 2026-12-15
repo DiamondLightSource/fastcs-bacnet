@@ -50,7 +50,7 @@ class BacnetSubController(Controller):
         updated with the object's present value
 
         bacnet_client: holds the subscriptions to the objects
-        node: the node of the PV name tree (see sort_dict) for this controller. Its
+        node: the node of the PV name tree (see pv_name_tree) for this controller. Its
             suffix maps the last part of each PV name here to the object's
             SubscriptionID, and its children are the nodes for the sub-controllers
         object_names: each object's BACnet name, which its PV's DESC is made

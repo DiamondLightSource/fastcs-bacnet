@@ -13,7 +13,7 @@ from fastcs.transports.epics.ca import EpicsCATransport
 from fastcs.transports.epics.options import EpicsCAOptions
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
-from fastcs_bacnet.core.BAC0.subscription_id import sort_dict
+from fastcs_bacnet.core.BAC0.subscription_id import pv_name_tree
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import (
     MAX_DESCRIPTION_LENGTH,
     BacnetSubController,
@@ -92,7 +92,7 @@ async def fastcs_bacnet(
     pv_names = pv_names_dict(entries)
     check_not_under_ioc_name(pv_names.values(), ioc_name)
     served_names = plan_served_names(pv_names)
-    sorted_dict = sort_dict(served_names.names)
+    pv_tree = pv_name_tree(served_names.names)
 
     if served_names.aliases:
         logger.info(
@@ -142,9 +142,9 @@ async def fastcs_bacnet(
         controllers: list[Controller] = []
 
         # Create each top level Controller
-        for key, val in sorted_dict.items():
-            controller = BacnetSubController(bacnet_client, val, object_names)
-            controller.set_path([key])
+        for device_name, node in pv_tree.items():
+            controller = BacnetSubController(bacnet_client, node, object_names)
+            controller.set_path([device_name])
             controllers.append(controller)
 
         statistics_controller = StatisticsController(bacnet_client)
