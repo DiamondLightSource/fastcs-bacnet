@@ -59,9 +59,8 @@ async def fastcs_bacnet(
     ip_mapping: Mapping[int, MappedDevice],
 ):
     """
-    Runs the fastcs-bacnet application on the passed in subscriptions
-
-    This will start a FastCS EPICS IOC using the Channel Access protocol.
+    Runs the IOC: subscribes to every object in entries, and serves each as its
+    PV with FastCS over Channel Access, with the IOC's statistics PVs
 
     entries: The objects to serve, as read from the mapping file: each one's
         PV name, and its BACnet name, which the PV's DESC is made from (see
@@ -152,7 +151,7 @@ async def fastcs_bacnet(
         statistics_controller.set_path([ioc_name, STATISTICS_NAME])
         controllers.append(statistics_controller)
 
-        # Note that this would more properly be some kind of one-time initalisation in
+        # Note that this would more properly be some kind of one-time initialisation in
         # FastCS, but no such hook exists. Fortunately it's safe to start updating
         # attributes before FastCS has started, so this is not a problem.
         await bacnet_client.start_subscriptions()
