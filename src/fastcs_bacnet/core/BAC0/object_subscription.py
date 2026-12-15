@@ -33,7 +33,7 @@ class ObjectSubscription:
     cov_callback_holder: CovCallbackHolder
     # The task holding the subscription open, from the latest start
     _run_task: asyncio.Task | None = None
-    # Set when the first update arrives after starting, or the start fails
+    # Set when the first update arrives after starting, or the subscription fails
     _first_response: asyncio.Event
     # The exception that made the last start fail, if it did
     _start_error: BaseException | None = None
@@ -96,7 +96,8 @@ class ObjectSubscription:
 
     async def wait_for_first_response(self, timeout: float) -> bool:
         """
-        Waits until the first CoV update arrives after starting, or starting fails
+        Waits until the first CoV update arrives after starting, or the
+        subscription fails, whether or not it was made
 
         timeout: longest time to wait (in seconds)
 
@@ -281,8 +282,10 @@ class ObjectSubscription:
         else:
             logger.opt(exception=error).error(message)
 
-        if first_attempt:
-            self._first_response.set()
+        # Stop wait_for_first_response waiting, as no update will come now. This
+        # matters even when the subscription was made, as it may fail before
+        # sending its first update.
+        self._first_response.set()
 
     def _describe_failure(self, first_attempt: bool) -> str:
         error = self._error_after_subscribing

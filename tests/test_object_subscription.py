@@ -366,3 +366,18 @@ async def test_failure_after_subscribing_is_not_logged_as_a_resubscription(
     assert record.getMessage().splitlines()[0] == (
         f"Subscription to {SUBSCRIPTION_NAME} ended: failed (ValueError: bad value)"
     )
+
+
+async def test_failure_after_subscribing_ends_the_wait_for_the_first_update():
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    # It fails before sending any update
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+
+    # Far longer than failing takes, so waiting for it all fails the test
+    assert await subscription.wait_for_first_response(timeout=5)
+    assert subscription.get_status() == SubscriptionStatus.INACTIVE
