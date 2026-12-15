@@ -160,7 +160,10 @@ class BacnetClient:
         asap.confirmation = confirmation
 
     def get_undecodable_packet_count(self) -> int:
-        """How many packets received could not be decoded, so were ignored"""
+        """
+        How many packets received could not be decoded, so were ignored, other
+        than unconfirmed private transfers which are always ignored.
+        """
         return self._undecodable_packets.get_count()
 
     def _iam_received(self, apdu: IAmRequest):

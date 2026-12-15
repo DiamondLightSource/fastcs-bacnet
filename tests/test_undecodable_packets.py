@@ -2,6 +2,7 @@
 import asyncio
 import gc
 import socket
+from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,6 +21,10 @@ from tests.conftest import BACNET_SERVER_IP, bac0_client
 # does. BACpypes3 fails to decode it as it fails to decode some BMS devices'
 # broadcasts: DecodingError("no more packet data"), then InvalidTag.
 BAD_IAM = bytes.fromhex("1000c402")
+# The start of the "identification" unconfirmed private transfer (vendor 7,
+# service 516) Siemens PXC controllers broadcast: its parameters are not encoded
+# as BACnet's tags, so BACpypes3 cannot decode them (InvalidTag)
+PXC_PRIVATE_TRANSFER = bytes.fromhex("100409071a02042e800100042f")
 # How long the IOC's application may take to receive a packet sent to it
 RECEIVE_TIMEOUT = 5.0
 # How many bad packets the real-socket test sends, all from one sender
@@ -31,6 +36,7 @@ PACKETS_SENT = 3
     [
         (BAD_IAM, "unconfirmed-request i-am"),
         (bytes.fromhex("1008"), "unconfirmed-request who-is"),
+        (PXC_PRIVATE_TRANSFER, "unconfirmed-request unconfirmed-private-transfer"),
         # Confirmed request: flags, max segments and APDU, invoke ID, service
         (bytes.fromhex("00050105"), "confirmed-request subscribe-cov"),
         # Segmented, so two more bytes come before the service
@@ -83,6 +89,30 @@ def test_first_packet_from_each_sender_is_reported_with_its_contents(
         for sender in ("192.168.4.1", "192.168.6.2")
     ]
     assert packets.get_count() == 3
+
+
+def test_private_transfers_are_only_logged_at_debug_level(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    packets = UndecodablePackets(clock=FakeClock())
+    error = InvalidTag("invalid tag encoding")
+
+    packets.received("192.168.6.5", PXC_PRIVATE_TRANSFER, error)
+    packets.received("192.168.6.5", BAD_IAM, error)
+
+    assert [record.levelname for record in loguru_caplog.records] == [
+        "DEBUG",
+        "WARNING",
+    ]
+    assert loguru_caplog.records[0].getMessage() == (
+        "Cannot decode an unconfirmed private transfer from 192.168.6.5 (not in the "
+        "IP mapping), so it is ignored: InvalidTag: invalid tag encoding, data "
+        "100409071a02042e800100042f"
+    )
+    # The private transfer is not counted, nor does it stop the I-Am being the
+    # first reported from its sender
+    assert "unconfirmed-request i-am" in warnings(loguru_caplog)[0]
+    assert packets.get_count() == 1
 
 
 def test_reports_name_the_devices_in_the_ip_mapping(
@@ -184,7 +214,24 @@ async def test_other_errors_are_not_caught():
     assert client.get_undecodable_packet_count() == 0
 
 
-async def test_packet_bacpypes3_cannot_decode_is_reported(
+def send(port: int, *apdus: bytes) -> None:
+    """Send each APDU to the application on port, in a BACnet/IP packet: a BVLL
+    Original-Unicast-NPDU, then an NPDU with no options"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        for apdu in apdus:
+            npdu = bytes.fromhex("0100") + apdu
+            packet = bytes.fromhex("810a") + (4 + len(npdu)).to_bytes(2, "big") + npdu
+            sender.sendto(packet, (BACNET_SERVER_IP, port))
+
+
+async def wait_until(condition: Callable[[], bool]) -> None:
+    """Wait until condition() is true, for at most RECEIVE_TIMEOUT"""
+    async with asyncio.timeout(RECEIVE_TIMEOUT):
+        while not condition():
+            await asyncio.sleep(0.05)
+
+
+async def test_packets_bacpypes3_cannot_decode_are_reported(
     loguru_caplog: pytest.LogCaptureFixture, unused_udp_port: int
 ):
     """Real packets BACpypes3 cannot decode, sent to a real BAC0 application, are
@@ -193,17 +240,8 @@ async def test_packet_bacpypes3_cannot_decode_is_reported(
     collected)"""
     async with bac0_client(ip=f"{BACNET_SERVER_IP}/8", port=unused_udp_port) as bac0:
         client = BacnetClient(bac0)
-
-        # BVLL Original-Unicast-NPDU, then an NPDU with no options
-        npdu = bytes.fromhex("0100") + BAD_IAM
-        packet = bytes.fromhex("810a") + (4 + len(npdu)).to_bytes(2, "big") + npdu
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-            for _ in range(PACKETS_SENT):
-                sender.sendto(packet, (BACNET_SERVER_IP, unused_udp_port))
-
-        async with asyncio.timeout(RECEIVE_TIMEOUT):
-            while client.get_undecodable_packet_count() < PACKETS_SENT:
-                await asyncio.sleep(0.05)
+        send(unused_udp_port, *[BAD_IAM] * PACKETS_SENT)
+        await wait_until(lambda: client.get_undecodable_packet_count() == PACKETS_SENT)
         gc.collect()
         await asyncio.sleep(0)
 
@@ -211,3 +249,17 @@ async def test_packet_bacpypes3_cannot_decode_is_reported(
     assert warning.startswith(f"Cannot decode a packet from {BACNET_SERVER_IP}:")
     assert "unconfirmed-request i-am, InvalidTag: invalid tag encoding" in warning
     assert "never retrieved" not in loguru_caplog.text
+
+
+async def test_private_transfer_bacpypes3_cannot_decode_is_not_reported(
+    loguru_caplog: pytest.LogCaptureFixture, unused_udp_port: int
+):
+    """A real private transfer BACpypes3 cannot decode is only logged at debug
+    level, and not counted"""
+    async with bac0_client(ip=f"{BACNET_SERVER_IP}/8", port=unused_udp_port) as bac0:
+        client = BacnetClient(bac0)
+        send(unused_udp_port, PXC_PRIVATE_TRANSFER)
+        await wait_until(lambda: "unconfirmed private transfer" in loguru_caplog.text)
+
+    assert client.get_undecodable_packet_count() == 0
+    assert warnings(loguru_caplog) == []
