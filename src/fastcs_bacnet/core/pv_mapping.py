@@ -195,7 +195,7 @@ def read_pv_mapping(
     The file has the columns of MAPPING_COLUMNS, in that order, as written by
     write_pv_mapping or supplied by IFM, as CSV or Excel depending on its suffix.
     The columns are read by position, so the spelling of the headings does not
-    matter, and a file with no heading row (e.g. dls_bms's master.csv) is read too.
+    matter, and a file with no heading row is read too.
 
     ip_mapping: the address of each device, which every device in the file must
         have (see parse_ip_mapping_file)
