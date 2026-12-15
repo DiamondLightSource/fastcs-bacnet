@@ -1,3 +1,5 @@
+"""Attributes whose PVs the EPICS Archiver archives, and how often"""
+
 from typing import Unpack
 
 from fastcs.attributes import AttrR

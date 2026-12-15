@@ -1,3 +1,6 @@
+"""Writing the EPICS Archiver group file: every object's PV, and the IOC's
+archived statistics PVs"""
+
 import os
 from collections.abc import Iterable
 from pathlib import Path

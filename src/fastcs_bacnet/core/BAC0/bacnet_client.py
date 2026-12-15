@@ -1,3 +1,5 @@
+"""The IOC's BACnet client, with a DeviceSubscription for each device"""
+
 import asyncio
 import time
 from collections.abc import Iterable, Mapping

@@ -1,3 +1,5 @@
+"""The FastCS controllers serving each object's present value as a PV"""
+
 from collections.abc import Mapping
 from typing import Any
 

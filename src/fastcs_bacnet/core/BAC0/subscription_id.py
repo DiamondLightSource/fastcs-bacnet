@@ -1,3 +1,6 @@
+"""Identifying BACnet devices and objects, and the tree of PV names FastCS
+controllers are built from"""
+
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import astuple, dataclass, field

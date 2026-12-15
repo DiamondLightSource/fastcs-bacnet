@@ -1,3 +1,6 @@
+"""Reading and writing the mapping file, of every object served and its PV
+name"""
+
 import csv
 import math
 import os

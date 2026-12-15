@@ -1,3 +1,6 @@
+"""Choosing the name each object is served as, so FastCS can serve every PV
+name"""
+
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping

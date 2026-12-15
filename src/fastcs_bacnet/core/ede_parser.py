@@ -1,3 +1,6 @@
+"""Reading the new objects in an EDE file from IFM, and naming their PVs from
+bms.ini with dls_bms. Only generate uses it, so serve never imports dls_bms."""
+
 import math
 import re
 from collections import defaultdict

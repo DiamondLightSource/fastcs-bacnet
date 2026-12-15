@@ -1,3 +1,6 @@
+"""The subscriptions to one device's objects: starting them, retrying them,
+and renewing them when the device restarts"""
+
 import asyncio
 import contextlib
 import time

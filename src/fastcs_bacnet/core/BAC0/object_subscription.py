@@ -1,3 +1,5 @@
+"""One CoV subscription to a BACnet object, held open in a task of its own"""
+
 import asyncio
 from enum import Enum
 

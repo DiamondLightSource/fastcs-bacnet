@@ -1,3 +1,5 @@
+"""The FastCS controllers serving the IOC's statistics PVs, <IOC name>:STATS:..."""
+
 import asyncio
 import time
 from collections import Counter

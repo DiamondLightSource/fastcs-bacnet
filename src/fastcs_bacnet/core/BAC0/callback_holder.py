@@ -1,3 +1,6 @@
+"""Running the callbacks for an object's CoV updates, so that one failing
+cannot stop the others"""
+
 import asyncio
 from collections.abc import Callable, Coroutine
 from inspect import iscoroutinefunction

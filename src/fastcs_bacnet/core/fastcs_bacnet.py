@@ -1,3 +1,6 @@
+"""Running the IOC: BAC0, the subscriptions to every object, and FastCS
+serving them as PVs"""
+
 from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Interface
 from pathlib import Path
