@@ -13,9 +13,16 @@ from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 
 
 class SubscriptionStatus(Enum):
+    """The state of an ObjectSubscription"""
+
+    # Not started yet
     NOT_STARTED = 0
+    # Started, and waiting for the first update
     STARTING = 1
+    # Receiving updates: an update has arrived since it was started
     ACTIVE = 2
+    # Failed, or not tried as the device did not respond, so waiting to be
+    # started again
     INACTIVE = 3
 
 
@@ -53,7 +60,7 @@ class ObjectSubscription:
         lifetime: int = 3600,
     ):
         """
-        Initialises variables and starts a subscription to a bacnet object
+        Does not start the subscription: see start_subscription_with_state
 
         bac0: The BAC0 application BACnet is sent and received with
         subscription_id: dataclass used to identify an object on a bacnet device
@@ -86,11 +93,14 @@ class ObjectSubscription:
         self._error_after_subscribing = None
         self._renewal_error = None
 
-        self._make_new_subscription_object()
+        self._start_run_task()
         return True
 
-    def _make_new_subscription_object(self):
-        # Close any subscription from an earlier start before making a new one
+    def _start_run_task(self):
+        """
+        Starts the task that makes the subscription and holds it open (see _run),
+        closing the subscription from any earlier start first
+        """
         self._stop()
         self._run_task = asyncio.create_task(self._run())
 
@@ -184,9 +194,9 @@ class ObjectSubscription:
         Makes the subscription and holds it open, running the callbacks for each
         CoV update, until the task is cancelled or the subscription fails
 
-        Calls the failed subscription callback if it fails. Leaving the
-        change_of_value context closes the subscription in BACpypes3, so updates
-        for it are no longer received.
+        A failure is reported (see _on_failed_subscription), and ends the task.
+        Leaving the change_of_value context closes the subscription in BACpypes3,
+        so updates for it are no longer received.
         """
         app = self._bac0.this_application.app
         subscribed = False

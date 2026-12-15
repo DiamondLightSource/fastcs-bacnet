@@ -96,7 +96,7 @@ def scripted_starts() -> Iterator[ScriptedStarts]:
     with (
         patch.object(
             ObjectSubscription,
-            "_make_new_subscription_object",
+            "_start_run_task",
             lambda subscription: starts(subscription),
         ),
     ):
