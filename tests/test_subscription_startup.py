@@ -548,6 +548,37 @@ def test_summarise_not_responding_cuts_a_description_too_long_to_fit():
     assert summary.endswith("...")
 
 
+def utf8_length(text: str) -> int:
+    return len(text.encode())
+
+
+def test_summarise_not_responding_fits_non_ascii_text_in_bytes():
+    """The record holds UTF-8 bytes, and an error's message may not be ASCII"""
+    descriptions = [f"analog-input:{i} failed (Error: \u00e9chec)" for i in range(10)]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert utf8_length(summary) <= MAX_NOT_RESPONDING_LENGTH
+    *shown, more = summary.split("; ")
+    assert shown == descriptions[: len(shown)]
+    assert more == f"and {len(descriptions) - len(shown)} more"
+    # As many as fit: one more would not
+    longer = "; ".join(descriptions[: len(shown) + 1])
+    assert utf8_length(f"{longer}; and {len(descriptions) - len(shown) - 1} more") > (
+        MAX_NOT_RESPONDING_LENGTH
+    )
+
+
+def test_summarise_not_responding_cuts_non_ascii_text_in_bytes():
+    descriptions = ["analog-input:1 failed (" + "\u00e9" * 300 + ")", "analog-input:2"]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert utf8_length(summary) <= MAX_NOT_RESPONDING_LENGTH
+    # Not cut part way through a character
+    assert summary == "analog-input:1 failed (" + "\u00e9" * 87 + "..."
+
+
 async def test_retries_continue_after_an_error(
     scripted_starts, retry_intervals, loguru_caplog
 ):

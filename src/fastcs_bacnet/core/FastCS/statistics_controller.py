@@ -29,8 +29,13 @@ STATISTICS_PERIOD = 5.0
 
 COUNT_LIMITS = NumericLimits(control=Limits(low=0), display=Limits(low=0))
 
-# Longest the list of objects not responding on a device may be
+# Longest the list of objects not responding on a device may be, in bytes of
+# UTF-8
 MAX_NOT_RESPONDING_LENGTH = 200
+
+
+def _utf8_length(text: str) -> int:
+    return len(text.encode())
 
 
 def summarise_not_responding(
@@ -38,19 +43,23 @@ def summarise_not_responding(
 ) -> str:
     """
     Join descriptions of the objects not responding, keeping within max_length
+    bytes of UTF-8
+
+    The length is in bytes as the record holds bytes, and refuses a longer
+    value, and an error's message in a description may not be ASCII.
 
     If they do not all fit, as many whole descriptions as fit are kept, followed
     by "; and N more". If not even one fits, the text is cut short with "...".
     """
     text = "; ".join(descriptions)
-    if len(text) <= max_length:
+    if _utf8_length(text) <= max_length:
         return text
 
     # One pass, as with the network down every object on every device is listed
     shown = 0
     length = 0
     for description in descriptions:
-        new_length = length + (2 if shown else 0) + len(description)
+        new_length = length + (2 if shown else 0) + _utf8_length(description)
         more = f"; and {len(descriptions) - shown - 1} more"
         if new_length + len(more) > max_length:
             break
@@ -58,7 +67,9 @@ def summarise_not_responding(
         length = new_length
 
     if shown == 0:
-        return text[: max_length - 3] + "..."
+        # Not cut part way through a character
+        cut = text.encode()[: max_length - 3].decode(errors="ignore")
+        return cut + "..."
     return "; ".join(descriptions[:shown]) + f"; and {len(descriptions) - shown} more"
 
 
