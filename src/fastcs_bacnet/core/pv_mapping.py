@@ -48,11 +48,12 @@ class PvMappingEntry:
     subscription_id: identifies the device and object
     object_type: BACnet object type code, as given in the EDE file (e.g. 0 for
         analog-input)
-    object_name: BACnet object name from the EDE file
-    object_description: description from the EDE file, empty if there is none
+    object_name: BACnet object name, from the mapping file or the EDE file
+    object_description: its description, from the same file, empty if there is
+        none
     pv_name: full name of the EPICS PV
-    device_description: description of the device, from the mapping file, empty
-        if there is none
+    device_description: description of the device, from the mapping file, or for
+        a device new to it the Device to IP mapping file; empty if there is none
     """
 
     subscription_id: SubscriptionID
