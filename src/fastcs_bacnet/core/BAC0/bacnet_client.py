@@ -50,7 +50,7 @@ class BacnetClient:
         initial_update_timeout: float = 30.0,
     ):
         """
-        bac0: The BAC0 application BACnet is sent and received with
+        bac0: The BAC0 application BACnet traffic is sent and received with
         initial_subscriptions: The subscriptions that are created on construction
             Subscriptions are NOT automatically started after being created,
             a start_subscriptions() call must be made

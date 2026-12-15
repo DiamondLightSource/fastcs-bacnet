@@ -203,10 +203,6 @@ class DeviceSubscription:
             await asyncio.sleep(IAM_INTERVAL)
 
     async def start_subscriptions(self):
-        """
-        Starts the subscriptions not started yet, one at a time (see
-        _start_subscriptions_from_state)
-        """
         await self._start_subscriptions_from_state(SubscriptionStatus.NOT_STARTED)
 
     async def _retry_inactive_subscriptions(self):

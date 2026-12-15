@@ -17,14 +17,9 @@ from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 class SubscriptionStatus(Enum):
     """The state of an ObjectSubscription"""
 
-    # Not started yet
     NOT_STARTED = 0
-    # Started, and waiting for the first update
     STARTING = 1
-    # Receiving updates: an update has arrived since it was started
     ACTIVE = 2
-    # Failed, or not tried as the device did not respond, so waiting to be
-    # started again
     INACTIVE = 3
 
 
@@ -62,11 +57,12 @@ class ObjectSubscription:
         lifetime: int = 3600,
     ):
         """
-        Does not start the subscription: see start_subscription_with_state
-
         bac0: The BAC0 application BACnet is sent and received with
         subscription_id: dataclass used to identify an object on a bacnet device
         lifetime: length of subscription (in seconds)
+
+        Note this does not start the subscription; see
+        start_subscription_with_state
         """
         self._bac0 = bac0
         self._subscription_id = subscription_id
