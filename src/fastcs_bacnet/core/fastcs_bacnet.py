@@ -16,7 +16,6 @@ from fastcs.transports.epics.ca import EpicsCATransport
 from fastcs.transports.epics.options import EpicsCAOptions
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
-from fastcs_bacnet.core.BAC0.subscription_id import pv_name_tree
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import (
     MAX_DESCRIPTION_LENGTH,
     BacnetSubController,
@@ -30,6 +29,7 @@ from fastcs_bacnet.core.pv_mapping import PvMappingEntry, pv_names_dict
 from fastcs_bacnet.core.served_names import (
     check_not_under_ioc_name,
     plan_served_names,
+    pv_name_tree,
 )
 
 DEFAULT_SCREENS_DIR = Path("./screens")

@@ -11,8 +11,9 @@ from fastcs.datatypes import CommonMeta
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.object_subscription import ObjectSubscription
-from fastcs_bacnet.core.BAC0.subscription_id import PVNode, SubscriptionID
+from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
+from fastcs_bacnet.core.served_names import PVNode
 
 # Seconds between archived samples of each kind of object, as in the existing
 # BMS.grp. Binary objects change rarely, so are only sampled every 1000 s, but
