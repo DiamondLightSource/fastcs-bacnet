@@ -252,19 +252,25 @@ class ObjectSubscription:
         self, first_attempt: bool, error: BaseException | None = None
     ):
         """
-        Called when subscription or resubscription fails, and logs it
+        Called when the subscription fails, and logs it: when it cannot be
+        made, when its renewal fails, or when it ends with an error after it
+        was made
 
-        first_attempt: True on subscription and False on resubscription
+        first_attempt: True if the subscription could not be made, False if it
+            failed after it was made
         error: what it failed with, if anything. A BACnet error from the device
             (an Error, Reject or Abort PDU, such as no response) is expected, so
             is a warning in one line; any other is an error, with its traceback.
         """
         self._subscription_status = SubscriptionStatus.INACTIVE
         self._inactive_reason = self._describe_failure(first_attempt)
-        message = (
-            f"{'Subscription' if first_attempt else 'Resubscription'} to "
-            f"{self._subscription_id} failed: {self._inactive_reason}"
-        )
+        if first_attempt:
+            what_happened = f"Subscription to {self._subscription_id} failed"
+        elif self._error_after_subscribing is not None:
+            what_happened = f"Subscription to {self._subscription_id} ended"
+        else:
+            what_happened = f"Resubscription to {self._subscription_id} failed"
+        message = f"{what_happened}: {self._inactive_reason}"
 
         if not first_attempt and self._renewal_error is not None:
             renewal_error = self._renewal_error

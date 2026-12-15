@@ -346,3 +346,23 @@ async def test_bacnet_error_renewing_is_one_warning(
     ) in messages
     assert "Traceback" not in loguru_caplog.text
     assert subscription.get_status() == SubscriptionStatus.INACTIVE
+
+
+async def test_failure_after_subscribing_is_not_logged_as_a_resubscription(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+    await settle()
+
+    # An error, with the traceback after its first line
+    record = loguru_caplog.records[-1]
+    assert record.levelname == "ERROR"
+    assert record.getMessage().splitlines()[0] == (
+        f"Subscription to {SUBSCRIPTION_NAME} ended: failed (ValueError: bad value)"
+    )
