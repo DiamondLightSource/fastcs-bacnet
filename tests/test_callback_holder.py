@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from fastcs_bacnet.core.BAC0.callback_holder import CovCallbackHolder
+from fastcs_bacnet.core.BAC0.callback_holder import CovCallbackHolder, NotCallableError
 from tests.conftest import PRESENT_VALUE
 
 # Far longer than running these callbacks takes, so a callback left waiting
@@ -97,3 +97,10 @@ async def test_errors_that_are_not_exceptions_are_not_caught():
 
     with pytest.raises(FatalError):
         await asyncio.wait_for(holder.run_callbacks(PRESENT_VALUE, 1.0), RUN_TIMEOUT)
+
+
+def test_adding_something_not_callable_is_refused():
+    holder = CovCallbackHolder()
+
+    with pytest.raises(NotCallableError):
+        holder.add(42)  # type: ignore[arg-type]
