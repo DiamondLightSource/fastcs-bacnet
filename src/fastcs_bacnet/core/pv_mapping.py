@@ -17,6 +17,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     SubscriptionID,
 )
 from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
+from fastcs_bacnet.core.messages import repeated_message
 
 # Column headings of the BMS to EPICS mapping file supplied to IFM
 MAPPING_COLUMNS = [
@@ -30,8 +31,6 @@ MAPPING_COLUMNS = [
 ]
 MAPPING_SHEET_NAME = "epics-bars-output"
 MAPPING_FILE_SUFFIXES = (".csv", ".xlsx")
-# Most problems listed in an error message about a mapping file
-MAX_PROBLEMS_LISTED = 10
 # Only the analog and binary input, output and value object types are supported
 MAX_OBJECT_TYPE = 5
 
@@ -170,25 +169,6 @@ def _read_rows(path: Path) -> list[list[str]]:
     return [[_cell_text(value) for value in row] for row in data.values.tolist()]
 
 
-def _repeated(
-    description: str, rows_by_value: dict[str, list[int]], path: Path
-) -> str | None:
-    """Describe the values more than one row has, or return None if there are none"""
-    repeated = [
-        f"{value} (rows {', '.join(str(row) for row in rows)})"
-        for value, rows in rows_by_value.items()
-        if len(rows) > 1
-    ]
-    if not repeated:
-        return None
-    unlisted = len(repeated) - MAX_PROBLEMS_LISTED
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
-    return (
-        f"{len(repeated)} {description}(s) appear more than once in {path}: "
-        f"{'; '.join(repeated[:MAX_PROBLEMS_LISTED])}{more}"
-    )
-
-
 def read_pv_mapping(
     file_path: str | Path, ip_mapping: Mapping[int, MappedDevice]
 ) -> list[PvMappingEntry]:
@@ -254,7 +234,7 @@ def read_pv_mapping(
         ("object", rows_by_object),
         ("PV name", rows_by_name),
     ):
-        repeated = _repeated(description, rows_by_value, path)
+        repeated = repeated_message(description, rows_by_value, str(path))
         if repeated:
             raise PvMappingFileError(repeated)
 

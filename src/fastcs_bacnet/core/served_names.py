@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
+from fastcs_bacnet.core.messages import limited_list
 
 # A part of a PV name after the device name that FastCS serves as it is. Each
 # part becomes the name of a sub-controller or attribute, which FastCS renames
@@ -14,9 +15,6 @@ from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 # of a group or signal on the generated screens, which pvi requires to be in
 # PascalCase.
 SERVABLE_PART = re.compile(r"(?:[A-Z][a-z0-9]*)+")
-
-# Most errors listed in a ServedNameError
-MAX_ERRORS_LISTED = 10
 
 
 class ServedNameError(ValueError):
@@ -39,11 +37,9 @@ def check_not_under_ioc_name(pv_names: Iterable[str], ioc_name: str) -> None:
         pv_name for pv_name in pv_names if pv_name.split(":")[0] == ioc_name
     )
     if clashes:
-        unlisted = len(clashes) - MAX_ERRORS_LISTED
-        more = f"; and {unlisted} more" if unlisted > 0 else ""
         raise IocNameClashError(
             f"PV names cannot be under the IOC name {ioc_name}, which is used for "
-            f"the IOC's statistics PVs: {'; '.join(clashes[:MAX_ERRORS_LISTED])}" + more
+            f"the IOC's statistics PVs: {limited_list(clashes)}"
         )
 
 
@@ -101,12 +97,8 @@ def plan_served_names(
 
     errors = _generated_name_errors(pv_names_by_generated, names.values(), seen)
     if errors:
-        unlisted = len(errors) - MAX_ERRORS_LISTED
-        more = f"; and {unlisted} more" if unlisted > 0 else ""
         raise ServedNameError(
-            f"{len(errors)} PV name(s) cannot be served{where}: "
-            + "; ".join(errors[:MAX_ERRORS_LISTED])
-            + more
+            f"{len(errors)} PV name(s) cannot be served{where}: {limited_list(errors)}"
         )
 
     return ServedNames(names, aliases)
@@ -165,10 +157,6 @@ class PVNode:
     children: dict[str, "PVNode"] = field(default_factory=lambda: defaultdict(PVNode))
 
 
-# Most PV name clashes listed in an error message
-MAX_CLASHES_LISTED = 10
-
-
 class PvNameClashError(ValueError):
     """Raised when a PV name is the start of another PV name, e.g. A:B and A:B:C
 
@@ -194,15 +182,13 @@ def find_pv_name_clashes(pv_names: Iterable[str]) -> dict[str, list[str]]:
 
 def pv_name_clashes_message(clashes: dict[str, list[str]]) -> str:
     """Describe PV name clashes found by find_pv_name_clashes"""
-    listed = []
-    for name, longer in list(clashes.items())[:MAX_CLASHES_LISTED]:
+    described = []
+    for name, longer in clashes.items():
         others = f" and {len(longer) - 1} other PV name(s)" if len(longer) > 1 else ""
-        listed.append(f"{name} is also the start of {longer[0]}{others}")
-    unlisted = len(clashes) - MAX_CLASHES_LISTED
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
+        described.append(f"{name} is also the start of {longer[0]}{others}")
     return (
         f"{len(clashes)} PV name(s) are also the start of other PV names, "
-        f"which cannot both be served: {'; '.join(listed)}{more}"
+        f"which cannot both be served: {limited_list(described)}"
     )
 
 
