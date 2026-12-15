@@ -1,7 +1,6 @@
 """Writing the EPICS Archiver group file: every object's PV, and the IOC's
 archived statistics PVs"""
 
-import os
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -14,6 +13,7 @@ from fastcs_bacnet.core.FastCS.statistics_controller import (
     DeviceStatisticsController,
     StatisticsController,
 )
+from fastcs_bacnet.core.files import write_atomically
 from fastcs_bacnet.core.pv_mapping import PvMappingEntry, object_key
 
 
@@ -84,23 +84,16 @@ def write_group_file(pvs: Iterable[ArchivedPv], file_path: str | Path) -> int:
     """
     Write an EPICS Archiver group file archiving these PVs, in this order
 
-    Each line is "<PV name> <period> Monitor". Any missing parent directories
-    are created. The file is written under a temporary name and then renamed,
-    so a reader never sees a partially written file, and an existing file is
-    left as it was if writing fails.
+    Each line is "<PV name> <period> Monitor". It is written with
+    write_atomically, so a reader never sees a partially written file, and an
+    existing file is left as it was if writing fails.
 
     Returns the number of PVs archived
     """
     path = Path(file_path)
     lines = [f"{pv.name} {pv.period:g} Monitor\n" for pv in pvs]
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_name(f".{path.name}.tmp")
-    try:
-        temp_path.write_text("".join(lines))
-        os.replace(temp_path, path)
-    finally:
-        temp_path.unlink(missing_ok=True)
+    write_atomically(path, lambda temp_path: temp_path.write_text("".join(lines)))
     return len(lines)
 
 

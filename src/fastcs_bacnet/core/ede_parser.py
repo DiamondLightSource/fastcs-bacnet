@@ -1,13 +1,11 @@
 """Reading the new objects in an EDE file from IFM, and naming their PVs from
 bms.ini with dls_bms. Only generate uses it, so serve never imports dls_bms."""
 
-import math
 import re
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pandas
 from dls_bms.bms import (
@@ -21,6 +19,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.files import cell_text
 from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
 from fastcs_bacnet.core.messages import limited_list, repeated_message
 from fastcs_bacnet.core.pv_mapping import (
@@ -103,20 +102,6 @@ def _normalise_heading(heading: str) -> str:
     return re.sub(r"[^a-z0-9]", "", heading.lower())
 
 
-def _cell_text(value: Any) -> str:
-    """
-    Convert a spreadsheet cell to text
-
-    Empty cells become "", and whole numbers lose any ".0" a spreadsheet may
-    have stored them with.
-    """
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
-
-
 def _find_columns(
     rows: list[list[str]], file_path: str
 ) -> tuple[int, dict[str, int | None]]:
@@ -180,7 +165,7 @@ def read_ede(file_path: str) -> list[EdeObject]:
         dtype=object,
         keep_default_na=False,
     )
-    rows = [[_cell_text(value) for value in row] for row in data.itertuples(False)]
+    rows = [[cell_text(value) for value in row] for row in data.itertuples(False)]
 
     heading_row, columns = _find_columns(rows, file_path)
 

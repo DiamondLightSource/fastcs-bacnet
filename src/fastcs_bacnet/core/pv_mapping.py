@@ -2,8 +2,6 @@
 name"""
 
 import csv
-import math
-import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -16,6 +14,7 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.files import cell_text, write_atomically
 from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
 from fastcs_bacnet.core.messages import repeated_message
 
@@ -113,9 +112,9 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     """
     Write the BMS to EPICS mapping file, as CSV or Excel depending on its suffix
 
-    Rows are sorted by device, object type and object instance. Any missing parent
-    directories are created. The file is written under a temporary name and then
-    renamed, so a reader never sees a partially written file.
+    Rows are sorted by device, object type and object instance. It is written
+    with write_atomically, so a reader never sees a partially written file, and
+    an existing file is left as it was if writing fails.
 
     entries: the objects to write, one row each
     file_path: destination, ending in .csv or .xlsx
@@ -136,28 +135,15 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     ]
     data = pandas.DataFrame(rows, columns=MAPPING_COLUMNS)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the real suffix so pandas still recognises the format
-    temp_path = path.with_name(f".{path.stem}.tmp{path.suffix}")
-    try:
+    def write(temp_path: Path) -> None:
         if path.suffix.lower() == ".csv":
             data.to_csv(temp_path, index=False)
         else:
             data.to_excel(
                 temp_path, sheet_name=MAPPING_SHEET_NAME, index=False, engine="openpyxl"
             )
-        os.replace(temp_path, path)
-    finally:
-        temp_path.unlink(missing_ok=True)
 
-
-def _cell_text(value: object) -> str:
-    """Convert a cell to text, dropping the ".0" Excel may store whole numbers with"""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
+    write_atomically(path, write)
 
 
 def _read_rows(path: Path) -> list[list[str]]:
@@ -166,7 +152,7 @@ def _read_rows(path: Path) -> list[list[str]]:
         with path.open(newline="", encoding="utf-8-sig") as file:
             return [[cell.strip() for cell in row] for row in csv.reader(file)]
     data = pandas.read_excel(path, sheet_name=0, header=None, dtype=object)
-    return [[_cell_text(value) for value in row] for row in data.values.tolist()]
+    return [[cell_text(value) for value in row] for row in data.values.tolist()]
 
 
 def read_pv_mapping(
