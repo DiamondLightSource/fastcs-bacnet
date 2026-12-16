@@ -329,7 +329,7 @@ def test_read_ede_errors(tmp_path: Path, rows: list[list[Any]], error: str):
 
 def test_read_ede_ifm_example():
     """An EDE file as supplied by IFM, with text cells and its own headings"""
-    objects = read_ede(str(REPO_ROOT / "data" / "examples" / "test_EDE.xlsx"))
+    objects = read_ede(str(REPO_ROOT / "tests" / "data" / "ifm_EDE.xlsx"))
 
     assert objects[0] == EdeObject(
         9, 16864, "DEB'1stFlr'B1.1.01'NatV'B1.1.17'TR", 2, 317, "Room temperature"
