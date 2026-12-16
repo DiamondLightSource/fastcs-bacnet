@@ -67,7 +67,7 @@ where = ["src", "src/dls_bms"]
 include = ["fastcs_bacnet*", "dls_bms"]
 
 [tool.setuptools.package-data]
-fastcs_bacnet = ["data/bms.ini", "data/examples/*"]
+fastcs_bacnet = ["data/bms.ini"]
 
 
 [tool.setuptools_scm]

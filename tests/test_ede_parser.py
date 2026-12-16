@@ -29,7 +29,7 @@ from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 from fastcs_bacnet.core.served_names import ServedNameError
 
 REPO_ROOT = Path(__file__).parent.parent
-EXAMPLES_DIR = REPO_ROOT / "src" / "fastcs_bacnet" / "data" / "examples"
+EXAMPLES_DIR = REPO_ROOT / "examples"
 EDE_FILE = EXAMPLES_DIR / "gizmo_EDE.xlsx"
 EXAMPLE_DEVICE = 2098177
 

@@ -64,7 +64,7 @@ Only analog and binary objects are supported: object types 0 to 5
 (analog-input, analog-output, analog-value, binary-input, binary-output and
 binary-value). Blank rows, and rows starting with `#`, are skipped.
 
-[`src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx`](src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx)
+[`examples/gizmo_EDE.xlsx`](examples/gizmo_EDE.xlsx)
 is an example, for the test "gizmo" device on the controls development network.
 
 ### Device to IP mapping file (input to both commands)
@@ -90,7 +90,7 @@ Every device in the mapping file and the EDE file must be listed. A device may
 only be listed once, and an IP address may only be given to one device. Devices
 are reached on the standard BACnet port, 47808.
 
-[`src/fastcs_bacnet/data/examples/device_ip_mapping.csv`](src/fastcs_bacnet/data/examples/device_ip_mapping.csv)
+[`examples/device_ip_mapping.csv`](examples/device_ip_mapping.csv)
 is an example.
 
 ### `bms.ini` (built into `generate`)
@@ -136,8 +136,8 @@ For example, to add the gizmo's objects to `gizmo_mapping.csv`:
 
 ```console
 $ fastcs-bacnet generate gizmo_mapping.csv \
-    src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
-    src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx \
+    examples/device_ip_mapping.csv \
+    examples/gizmo_EDE.xlsx \
     --archiver-out BMS.grp
 W Mapping file gizmo_mapping.csv does not exist, so starting a new one
 I Wrote Archiver group of 12 PVs to BMS.grp
@@ -204,7 +204,7 @@ fastcs-bacnet serve MAPPING IP_MAPPING DEVICE_ID [--bacnet-network NETWORK] [--c
 For example, to serve the gizmo's objects, letting BAC0 pick the IOC's device ID:
 
 ```console
-$ fastcs-bacnet serve gizmo_mapping.csv src/fastcs_bacnet/data/examples/device_ip_mapping.csv \
+$ fastcs-bacnet serve gizmo_mapping.csv examples/device_ip_mapping.csv \
     random --screens-dir screens
 ```
 
