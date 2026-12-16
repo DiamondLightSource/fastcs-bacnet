@@ -75,3 +75,7 @@ lockfiles/
 
 # fastcs default screen generation directory
 screens/
+
+# Site data, reference documents, and the files the README's examples and the
+# VS Code launch configurations write, kept in the workspace, never committed
+/local/

@@ -120,6 +120,7 @@ def test_reports_name_the_devices_in_the_ip_mapping(
 ):
     client = BacnetClient(
         MagicMock(),
+        initial_subscriptions=[],
         ip_mapping={
             193: MappedDevice(
                 IPv4SocketAddress("192.168.4.128", 47808, 193), "Chiller #1"
@@ -188,7 +189,7 @@ class FakeServiceAccessPoint:
 def client_raising(error: BaseException) -> BacnetClient:
     bac0 = MagicMock()
     bac0.this_application.app.asap = FakeServiceAccessPoint(error)
-    return BacnetClient(bac0)
+    return BacnetClient(bac0, initial_subscriptions=[], ip_mapping={})
 
 
 async def test_decoding_errors_are_reported_not_raised(
@@ -197,7 +198,7 @@ async def test_decoding_errors_are_reported_not_raised(
     client = client_raising(InvalidTag("invalid tag encoding"))
     pdu = MagicMock(pduSource="192.168.4.1", pduData=bytearray(BAD_IAM))
 
-    await client._bacnet_client.this_application.app.asap.confirmation(pdu)
+    await client._bac0.this_application.app.asap.confirmation(pdu)
 
     assert client.get_undecodable_packet_count() == 1
     # The data as received, not what decoding left of it
@@ -210,7 +211,7 @@ async def test_other_errors_are_not_caught():
     pdu = MagicMock(pduSource="192.168.4.1", pduData=bytearray(BAD_IAM))
 
     with pytest.raises(RuntimeError, match="bug"):
-        await client._bacnet_client.this_application.app.asap.confirmation(pdu)
+        await client._bac0.this_application.app.asap.confirmation(pdu)
     assert client.get_undecodable_packet_count() == 0
 
 
@@ -239,7 +240,7 @@ async def test_packets_bacpypes3_cannot_decode_are_reported(
     in an exception no one retrieves (which asyncio would log when the task is
     collected)"""
     async with bac0_client(ip=f"{BACNET_SERVER_IP}/8", port=unused_udp_port) as bac0:
-        client = BacnetClient(bac0)
+        client = BacnetClient(bac0, initial_subscriptions=[], ip_mapping={})
         send(unused_udp_port, *[BAD_IAM] * PACKETS_SENT)
         await wait_until(lambda: client.get_undecodable_packet_count() == PACKETS_SENT)
         gc.collect()
@@ -257,7 +258,7 @@ async def test_private_transfer_bacpypes3_cannot_decode_is_not_reported(
     """A real private transfer BACpypes3 cannot decode is only logged at debug
     level, and not counted"""
     async with bac0_client(ip=f"{BACNET_SERVER_IP}/8", port=unused_udp_port) as bac0:
-        client = BacnetClient(bac0)
+        client = BacnetClient(bac0, initial_subscriptions=[], ip_mapping={})
         send(unused_udp_port, PXC_PRIVATE_TRANSFER)
         await wait_until(lambda: "unconfirmed private transfer" in loguru_caplog.text)
 

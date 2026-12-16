@@ -1,3 +1,5 @@
+"""The FastCS controllers serving the IOC's statistics PVs, <IOC name>:STATS:..."""
+
 import asyncio
 import time
 from collections import Counter
@@ -27,8 +29,13 @@ STATISTICS_PERIOD = 5.0
 
 COUNT_LIMITS = NumericLimits(control=Limits(low=0), display=Limits(low=0))
 
-# Longest the list of objects not responding on a device may be
+# Longest the list of objects not responding on a device may be, in bytes of
+# UTF-8
 MAX_NOT_RESPONDING_LENGTH = 200
+
+
+def _utf8_length(text: str) -> int:
+    return len(text.encode())
 
 
 def summarise_not_responding(
@@ -36,19 +43,23 @@ def summarise_not_responding(
 ) -> str:
     """
     Join descriptions of the objects not responding, keeping within max_length
+    bytes of UTF-8
+
+    The length is in bytes as the record holds bytes, and refuses a longer
+    value, and an error's message in a description may not be ASCII.
 
     If they do not all fit, as many whole descriptions as fit are kept, followed
     by "; and N more". If not even one fits, the text is cut short with "...".
     """
     text = "; ".join(descriptions)
-    if len(text) <= max_length:
+    if _utf8_length(text) <= max_length:
         return text
 
     # One pass, as with the network down every object on every device is listed
     shown = 0
     length = 0
     for description in descriptions:
-        new_length = length + (2 if shown else 0) + len(description)
+        new_length = length + (2 if shown else 0) + _utf8_length(description)
         more = f"; and {len(descriptions) - shown - 1} more"
         if new_length + len(more) > max_length:
             break
@@ -56,7 +67,9 @@ def summarise_not_responding(
         length = new_length
 
     if shown == 0:
-        return text[: max_length - 3] + "..."
+        # Not cut part way through a character
+        cut = text.encode()[: max_length - 3].decode(errors="ignore")
+        return cut + "..."
     return "; ".join(descriptions[:shown]) + f"; and {len(descriptions) - shown} more"
 
 
@@ -170,6 +183,16 @@ class StatisticsController(Controller):
 
         super().__init__()
 
+        # Added here, not declared on the class, as their shape is the number
+        # of devices
+        device_count = len(bacnet_client.get_devices())
+        self.add_attribute(
+            "active_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
+        )
+        self.add_attribute(
+            "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
+        )
+
         # A dict, not the ControllerVector itself, as assigning a controller to an
         # attribute registers it as a sub-controller under the attribute's name
         self._device_statistics = {
@@ -182,15 +205,6 @@ class StatisticsController(Controller):
                 self._device_statistics,
                 description="Statistics for each device, by device instance",
             ),
-        )
-
-    async def initialise(self):
-        device_count = len(self._bacnet_client.get_devices())
-        self.add_attribute(
-            "active_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
-        )
-        self.add_attribute(
-            "inactive_devices", AttrR(Array1D[numpy.int32], shape=(device_count,))
         )
 
     @scan(period=STATISTICS_PERIOD)
@@ -237,24 +251,18 @@ class StatisticsController(Controller):
         running_tasks = len(asyncio.all_tasks())
         undecodable_packets = self._bacnet_client.get_undecodable_packet_count()
 
-        # This is probably overkill, could just await each in turn
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(self.running_tasks.update(running_tasks))
-            tg.create_task(self.undecodable_packets.update(undecodable_packets))
-            tg.create_task(self.total_subscriptions.update(total_subscriptions))
-            tg.create_task(self.active_subscriptions.update(active_subscriptions))
-            tg.create_task(self.inactive_subscriptions.update(inactive_subscriptions))
-            tg.create_task(self.total_devices.update(device_count))
-            tg.create_task(self.count_active_devices.update(count_active_devices))
-            # Arrays of the attributes' dtype, as an empty list would be float64,
-            # which FastCS will not cast to int32
-            tg.create_task(
-                self.active_devices.update(numpy.array(active_devices, numpy.int32))
-            )
-            tg.create_task(self.count_inactive_devices.update(count_inactive_devices))
-            tg.create_task(
-                self.inactive_devices.update(numpy.array(inactive_devices, numpy.int32))
-            )
+        await self.running_tasks.update(running_tasks)
+        await self.undecodable_packets.update(undecodable_packets)
+        await self.total_subscriptions.update(total_subscriptions)
+        await self.active_subscriptions.update(active_subscriptions)
+        await self.inactive_subscriptions.update(inactive_subscriptions)
+        await self.total_devices.update(device_count)
+        await self.count_active_devices.update(count_active_devices)
+        # Arrays of the attributes' dtype, as an empty list would be float64,
+        # which FastCS will not cast to int32
+        await self.active_devices.update(numpy.array(active_devices, numpy.int32))
+        await self.count_inactive_devices.update(count_inactive_devices)
+        await self.inactive_devices.update(numpy.array(inactive_devices, numpy.int32))
 
         now = time.time()
         for device_instance, device_statistics in self._device_statistics.items():

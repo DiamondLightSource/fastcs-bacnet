@@ -1,5 +1,8 @@
+"""One CoV subscription to a BACnet object, held open in a task of its own"""
+
 import asyncio
 from enum import Enum
+from typing import cast
 
 from BAC0 import lite
 from bacpypes3.apdu import AbortPDU, AbortReason, ErrorRejectAbortNack
@@ -13,6 +16,8 @@ from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 
 
 class SubscriptionStatus(Enum):
+    """The state of an ObjectSubscription"""
+
     NOT_STARTED = 0
     STARTING = 1
     ACTIVE = 2
@@ -33,7 +38,7 @@ class ObjectSubscription:
     cov_callback_holder: CovCallbackHolder
     # The task holding the subscription open, from the latest start
     _run_task: asyncio.Task | None = None
-    # Set when the first update arrives after starting, or the start fails
+    # Set when the first update arrives after starting, or the subscription fails
     _first_response: asyncio.Event
     # The exception that made the last start fail, if it did
     _start_error: BaseException | None = None
@@ -48,18 +53,19 @@ class ObjectSubscription:
 
     def __init__(
         self,
-        bacnet_client: lite,
+        bac0: lite,
         subscription_id: SubscriptionID,
         lifetime: int = 3600,
     ):
         """
-        Initialises variables and starts a subscription to a bacnet object
-
-        bacnet_client: BAC0 bacnet device that can interact with bacnet objects
+        bac0: The BAC0 application BACnet is sent and received with
         subscription_id: dataclass used to identify an object on a bacnet device
         lifetime: length of subscription (in seconds)
+
+        Note this does not start the subscription; see
+        start_subscription_with_state
         """
-        self._bacnet_client = bacnet_client
+        self._bac0 = bac0
         self._subscription_id = subscription_id
         self._lifetime = lifetime
         self.cov_callback_holder = CovCallbackHolder()
@@ -84,18 +90,23 @@ class ObjectSubscription:
         self._first_response.clear()
         self._start_error = None
         self._error_after_subscribing = None
+        self._renewal_error = None
 
-        self._make_new_subscription_object()
+        self._start_run_task()
         return True
 
-    def _make_new_subscription_object(self):
-        # Close any subscription from an earlier start before making a new one
+    def _start_run_task(self):
+        """
+        Starts the task that makes the subscription and holds it open (see _run),
+        closing the subscription from any earlier start first
+        """
         self._stop()
         self._run_task = asyncio.create_task(self._run())
 
     async def wait_for_first_response(self, timeout: float) -> bool:
         """
-        Waits until the first CoV update arrives after starting, or starting fails
+        Waits until the first CoV update arrives after starting, or the
+        subscription fails, whether or not it was made
 
         timeout: longest time to wait (in seconds)
 
@@ -182,18 +193,21 @@ class ObjectSubscription:
         Makes the subscription and holds it open, running the callbacks for each
         CoV update, until the task is cancelled or the subscription fails
 
-        Calls the failed subscription callback if it fails. Leaving the
-        change_of_value context closes the subscription in BACpypes3, so updates
-        for it are no longer received.
+        A failure is reported (see _on_failed_subscription), and ends the task.
+        Leaving the change_of_value context closes the subscription in BACpypes3,
+        so updates for it are no longer received.
         """
-        app = self._bacnet_client.this_application.app
+        app = self._bac0.this_application.app
         subscribed = False
         try:
             # BACpypes3 chooses a process identifier not in use for the device
             async with app.change_of_value(
                 Address(str(self._subscription_id.socket_address)),
                 # BACpypes3 makes its types with a metaclass pyright does not follow
-                ObjectIdentifier(self._subscription_id.object_id.to_tuple()),  # type: ignore[arg-type]
+                cast(
+                    ObjectIdentifier,
+                    ObjectIdentifier(self._subscription_id.object_id.to_tuple()),
+                ),
                 issue_confirmed_notifications=False,
                 lifetime=self._lifetime,
             ) as subscription_context:
@@ -251,19 +265,25 @@ class ObjectSubscription:
         self, first_attempt: bool, error: BaseException | None = None
     ):
         """
-        Called when subscription or resubscription fails, and logs it
+        Called when the subscription fails, and logs it: when it cannot be
+        made, when its renewal fails, or when it ends with an error after it
+        was made
 
-        first_attempt: True on subscription and False on resubscription
+        first_attempt: True if the subscription could not be made, False if it
+            failed after it was made
         error: what it failed with, if anything. A BACnet error from the device
             (an Error, Reject or Abort PDU, such as no response) is expected, so
             is a warning in one line; any other is an error, with its traceback.
         """
         self._subscription_status = SubscriptionStatus.INACTIVE
         self._inactive_reason = self._describe_failure(first_attempt)
-        message = (
-            f"{'Subscription' if first_attempt else 'Resubscription'} to "
-            f"{self._subscription_id} failed: {self._inactive_reason}"
-        )
+        if first_attempt:
+            what_happened = f"Subscription to {self._subscription_id} failed"
+        elif self._error_after_subscribing is not None:
+            what_happened = f"Subscription to {self._subscription_id} ended"
+        else:
+            what_happened = f"Resubscription to {self._subscription_id} failed"
+        message = f"{what_happened}: {self._inactive_reason}"
 
         if not first_attempt and self._renewal_error is not None:
             renewal_error = self._renewal_error
@@ -274,8 +294,10 @@ class ObjectSubscription:
         else:
             logger.opt(exception=error).error(message)
 
-        if first_attempt:
-            self._first_response.set()
+        # Stop wait_for_first_response waiting, as no update will come now. This
+        # matters even when the subscription was made, as it may fail before
+        # sending its first update.
+        self._first_response.set()
 
     def _describe_failure(self, first_attempt: bool) -> str:
         error = self._error_after_subscribing

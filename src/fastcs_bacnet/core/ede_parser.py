@@ -1,10 +1,11 @@
-import math
+"""Reading the new objects in an EDE file from IFM, and naming their PVs from
+bms.ini with dls_bms. Only generate uses it, so serve never imports dls_bms."""
+
 import re
 from collections import defaultdict
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pandas
 from dls_bms.bms import (
@@ -18,7 +19,9 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.files import cell_text
 from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
+from fastcs_bacnet.core.messages import limited_list, repeated_message
 from fastcs_bacnet.core.pv_mapping import (
     MAX_OBJECT_TYPE,
     ObjectKey,
@@ -54,10 +57,6 @@ REQUIRED_HEADINGS = (
     OBJECT_INSTANCE_HEADING,
 )
 
-# Most duplicates listed in an error message, so a badly broken file does not
-# give an unreadable one
-MAX_DUPLICATES_LISTED = 10
-
 
 class EdeFormatError(ValueError):
     """Raised when an EDE file does not have the expected headings or values"""
@@ -72,37 +71,6 @@ class KnownObjectError(ValueError):
 
     IFM's EDE files list only new objects, so one already known is a mistake,
     fixed by editing the mapping file by hand"""
-
-
-def _limited_list(items: list[str]) -> str:
-    """Join items for an error message, listing at most MAX_DUPLICATES_LISTED"""
-    unlisted = len(items) - MAX_DUPLICATES_LISTED
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
-    return "; ".join(items[:MAX_DUPLICATES_LISTED]) + more
-
-
-def _duplicates_message(
-    description: str, rows_by_key: dict[str, list[int]], file_path: str
-) -> str | None:
-    """
-    Describe the keys that more than one row of an EDE file has, or return None
-    if there are none
-
-    description: what the keys are, e.g. "PV name"
-    rows_by_key: the rows (numbered from 1) that have each key
-    """
-    duplicates = [
-        f"{key} (rows {', '.join(str(row) for row in rows)})"
-        for key, rows in rows_by_key.items()
-        if len(rows) > 1
-    ]
-    if not duplicates:
-        return None
-
-    return (
-        f"{len(duplicates)} {description}(s) appear more than once in EDE file "
-        f"{file_path}: {_limited_list(duplicates)}"
-    )
 
 
 def _rows_by_key(keyed_rows: list[tuple[Hashable, int]]) -> dict[str, list[int]]:
@@ -132,20 +100,6 @@ class EdeObject:
 def _normalise_heading(heading: str) -> str:
     """Reduce a column heading to lower case letters and digits"""
     return re.sub(r"[^a-z0-9]", "", heading.lower())
-
-
-def _cell_text(value: Any) -> str:
-    """
-    Convert a spreadsheet cell to text
-
-    Empty cells become "", and whole numbers lose any ".0" a spreadsheet may
-    have stored them with.
-    """
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
 
 
 def _find_columns(
@@ -211,7 +165,7 @@ def read_ede(file_path: str) -> list[EdeObject]:
         dtype=object,
         keep_default_na=False,
     )
-    rows = [[_cell_text(value) for value in row] for row in data.itertuples(False)]
+    rows = [[cell_text(value) for value in row] for row in data.itertuples(False)]
 
     heading_row, columns = _find_columns(rows, file_path)
 
@@ -258,7 +212,7 @@ def read_ede(file_path: str) -> list[EdeObject]:
             )
         )
 
-    duplicates = _duplicates_message(
+    duplicates = repeated_message(
         "object (device, object-type, object-instance)",
         _rows_by_key(
             [
@@ -269,7 +223,7 @@ def read_ede(file_path: str) -> list[EdeObject]:
                 for obj in objects
             ]
         ),
-        file_path,
+        f"EDE file {file_path}",
     )
     if duplicates:
         raise EdeFormatError(duplicates)
@@ -320,7 +274,7 @@ def parse_ede(
     if known:
         raise KnownObjectError(
             f"{len(known)} object(s) in EDE file {file_path} are already in the "
-            f"mapping file: {_limited_list(known)}"
+            f"mapping file: {limited_list(known)}"
         )
 
     # A known device keeps its description, even an empty one
@@ -362,7 +316,9 @@ def parse_ede(
             )
         )
 
-    duplicates = _duplicates_message("PV name", _rows_by_key(pv_name_rows), file_path)
+    duplicates = repeated_message(
+        "PV name", _rows_by_key(pv_name_rows), f"EDE file {file_path}"
+    )
     if duplicates:
         raise DuplicatePvNameError(duplicates)
 
@@ -375,7 +331,7 @@ def parse_ede(
     if taken:
         raise DuplicatePvNameError(
             f"{len(taken)} new PV name(s) from EDE file {file_path} are already in "
-            f"the mapping file: {_limited_list(taken)}"
+            f"the mapping file: {limited_list(taken)}"
         )
 
     # Checked here as well as when serving them, so it is found before the

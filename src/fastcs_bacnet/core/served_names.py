@@ -1,12 +1,13 @@
+"""Choosing the name each object is served as, so FastCS can serve every PV
+name, and the tree of PV names FastCS controllers are built from"""
+
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from fastcs_bacnet.core.BAC0.subscription_id import (
-    SubscriptionID,
-    find_pv_name_clashes,
-)
+from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
+from fastcs_bacnet.core.messages import limited_list
 
 # A part of a PV name after the device name that FastCS serves as it is. Each
 # part becomes the name of a sub-controller or attribute, which FastCS renames
@@ -14,9 +15,6 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
 # of a group or signal on the generated screens, which pvi requires to be in
 # PascalCase.
 SERVABLE_PART = re.compile(r"(?:[A-Z][a-z0-9]*)+")
-
-# Most errors listed in a ServedNameError
-MAX_ERRORS_LISTED = 10
 
 
 class ServedNameError(ValueError):
@@ -39,11 +37,9 @@ def check_not_under_ioc_name(pv_names: Iterable[str], ioc_name: str) -> None:
         pv_name for pv_name in pv_names if pv_name.split(":")[0] == ioc_name
     )
     if clashes:
-        unlisted = len(clashes) - MAX_ERRORS_LISTED
-        more = f"; and {unlisted} more" if unlisted > 0 else ""
         raise IocNameClashError(
             f"PV names cannot be under the IOC name {ioc_name}, which is used for "
-            f"the IOC's statistics PVs: {'; '.join(clashes[:MAX_ERRORS_LISTED])}" + more
+            f"the IOC's statistics PVs: {limited_list(clashes)}"
         )
 
 
@@ -101,12 +97,8 @@ def plan_served_names(
 
     errors = _generated_name_errors(pv_names_by_generated, names.values(), seen)
     if errors:
-        unlisted = len(errors) - MAX_ERRORS_LISTED
-        more = f"; and {unlisted} more" if unlisted > 0 else ""
         raise ServedNameError(
-            f"{len(errors)} PV name(s) cannot be served{where}: "
-            + "; ".join(errors[:MAX_ERRORS_LISTED])
-            + more
+            f"{len(errors)} PV name(s) cannot be served{where}: {limited_list(errors)}"
         )
 
     return ServedNames(names, aliases)
@@ -154,3 +146,88 @@ def _generated_name_errors(
                 f"also the start of {starts_of_others[generated][0]}"
             )
     return errors
+
+
+@dataclass
+class PVNode:
+    """A node of a tree structure, describing any immediate children (each of which is a
+    PV) and any sub-nodes"""
+
+    suffix: dict[str, SubscriptionID] = field(default_factory=dict)
+    children: dict[str, "PVNode"] = field(default_factory=lambda: defaultdict(PVNode))
+
+
+class PvNameClashError(ValueError):
+    """Raised when a PV name is the start of another PV name, e.g. A:B and A:B:C
+
+    FastCS cannot serve both: B would be both an attribute and a sub-controller"""
+
+
+def find_pv_name_clashes(pv_names: Iterable[str]) -> dict[str, list[str]]:
+    """
+    Find the PV names that are the start of other PV names, up to a colon
+
+    Returns each such PV name, in order, with the sorted PV names it starts
+    """
+    names = set(pv_names)
+    clashes: dict[str, list[str]] = defaultdict(list)
+    for name in sorted(names):
+        parts = name.split(":")
+        for end in range(1, len(parts)):
+            start = ":".join(parts[:end])
+            if start in names:
+                clashes[start].append(name)
+    return dict(sorted(clashes.items()))
+
+
+def pv_name_clashes_message(clashes: dict[str, list[str]]) -> str:
+    """Describe PV name clashes found by find_pv_name_clashes"""
+    described = []
+    for name, longer in clashes.items():
+        others = f" and {len(longer) - 1} other PV name(s)" if len(longer) > 1 else ""
+        described.append(f"{name} is also the start of {longer[0]}{others}")
+    return (
+        f"{len(clashes)} PV name(s) are also the start of other PV names, "
+        f"which cannot both be served: {limited_list(described)}"
+    )
+
+
+def pv_name_tree(pv_names: dict[SubscriptionID, str]) -> dict[str, "PVNode"]:
+    """Arrange each object's PV name in a tree by its colon-separated parts, as
+    FastCS builds controllers from them: returns the node for each device name,
+    whose suffix maps the last part of each PV name that ends there to its
+    object, and whose children are the nodes one part further on.
+
+    Raises ValueError if a PV name appears more than once, and PvNameClashError if
+    a PV name is the start of another. Names chosen by plan_served_names are
+    neither."""
+    # Invert dictionary as we want to group info by PV name, not by subscription ID
+    inverted_dict: dict[str, SubscriptionID] = {}
+
+    for subs_id, pv in pv_names.items():
+        if pv in inverted_dict:
+            raise ValueError(f"Duplicate PV name {pv} detected")
+        inverted_dict[pv] = subs_id
+
+    clashes = find_pv_name_clashes(inverted_dict)
+    if clashes:
+        raise PvNameClashError(pv_name_clashes_message(clashes))
+
+    root_node = PVNode()
+
+    for k, v in inverted_dict.items():
+        parts = k.split(":")
+
+        node = root_node
+
+        # The last element is the PV name
+        for part in parts[:-1]:
+            node = node.children[part]
+
+        # In theory this will never be hit, due to the checks done when inverting the
+        # dictionary above, but this protects us if we ever change the input data
+        # structure
+        assert parts[-1] not in node.suffix
+        node.suffix[parts[-1]] = v
+
+    return root_node.children

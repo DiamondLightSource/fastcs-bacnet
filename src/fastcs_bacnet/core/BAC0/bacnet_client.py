@@ -1,6 +1,8 @@
+"""The IOC's BACnet client, with a DeviceSubscription for each device"""
+
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import cast
 
 from BAC0 import lite
@@ -27,9 +29,12 @@ from fastcs_bacnet.core.ip_mapping import MappedDevice
 
 class BacnetClient:
     """
-    Creates and stores DeviceSubscription s for given SubscriptionIDs
+    The IOC's BACnet client, with a DeviceSubscription for each device holding
+    the subscriptions to its objects
 
-    Does NOT handle them
+    Starts every device's subscriptions, passes each I-Am the BAC0 application
+    receives to the device it is from, and reports the packets BACpypes3 cannot
+    decode.
     """
 
     # By the BACpypes3 address of each device, which its I-Ams come from
@@ -37,46 +42,46 @@ class BacnetClient:
 
     def __init__(
         self,
-        bacnet_client: lite,
-        initial_subscriptions: list[SubscriptionID] | None = None,
+        bac0: lite,
+        *,
+        initial_subscriptions: Iterable[SubscriptionID],
+        ip_mapping: Mapping[int, MappedDevice],
         subscription_lifetime: int = 3600,
         initial_update_timeout: float = 30.0,
-        ip_mapping: Mapping[int, MappedDevice] | None = None,
     ):
         """
-        bacnet_client: BAC0 object used to interact with actual bacnet objects
+        bac0: The BAC0 application BACnet traffic is sent and received with
         initial_subscriptions: The subscriptions that are created on construction
             Subscriptions are NOT automatically started after being created,
             a start_subscriptions() call must be made
+        ip_mapping: Each device's address and description, by its instance, from
+            the Device to IP mapping file, which lists every device served or to
+            be served. Packets that cannot be decoded are reported with the
+            device that sent them, or as from a device not in it.
         subscription_lifetime: Time that subscriptions last (in seconds)
             This WILL affect the amount of traffic on the network (a message
            must be sent to renew the subscription) and so should be set to 1+ hours
         initial_update_timeout: Longest time (in seconds) to wait for the first
             update from a subscription before starting the next one on the same
             device. See DeviceSubscription.
-        ip_mapping: Each device's address and description, by its instance, from
-            the Device to IP mapping file, which lists every device served or to
-            be served. Packets that cannot be decoded are reported with the
-            device that sent them, or as from a device not in it.
         """
         self._subscription_lifetime = subscription_lifetime
         self._initial_update_timeout = initial_update_timeout
 
-        self._bacnet_client = bacnet_client
+        self._bac0 = bac0
 
         self._devices = {}
         self._undecodable_packets = UndecodablePackets(
             {
                 str(_address(device.socket_address)): str(device)
-                for device in (ip_mapping or {}).values()
+                for device in ip_mapping.values()
             }
         )
         self._hook_iam_processing()
         self._hook_packet_decoding()
 
-        if initial_subscriptions is not None:
-            for subscription_id in initial_subscriptions:
-                self.add_subscription(subscription_id)
+        for subscription_id in initial_subscriptions:
+            self.add_subscription(subscription_id)
 
     def add_subscription(
         self,
@@ -97,7 +102,7 @@ class BacnetClient:
         device = self._devices.get(address)
         if device is None:
             device = DeviceSubscription(
-                self._bacnet_client,
+                self._bac0,
                 socket_address,
                 initial_update_timeout=self._initial_update_timeout,
             )
@@ -124,7 +129,7 @@ class BacnetClient:
         meant to be overridden in a subclass. BAC0 makes the application, so it
         is replaced on that one object instead.
         """
-        app = self._bacnet_client.this_application.app
+        app = self._bac0.this_application.app
         process_iam = app.do_IAmRequest
 
         async def do_IAmRequest(apdu: IAmRequest) -> None:  # noqa: N802
@@ -146,7 +151,7 @@ class BacnetClient:
         application receives, in its confirmation method. Like do_IAmRequest, it
         is replaced on the one object BAC0 makes.
         """
-        asap = self._bacnet_client.this_application.app.asap
+        asap = self._bac0.this_application.app.asap
         process_packet = asap.confirmation
 
         async def confirmation(pdu: PDU) -> None:
@@ -209,13 +214,6 @@ class BacnetClient:
         return self._devices[_address(subscription_id.socket_address)].get_subscription(
             subscription_id.object_id
         )
-
-    def get_subscription_ids(self) -> set[SubscriptionID]:
-        subscription_ids: set[SubscriptionID] = set()
-        for device in self._devices.values():
-            subscription_ids = subscription_ids | device.get_subscription_ids()
-
-        return subscription_ids
 
     def get_devices(self) -> list[DeviceSubscription]:
         return list(self._devices.values())

@@ -96,7 +96,7 @@ def scripted_starts() -> Iterator[ScriptedStarts]:
     with (
         patch.object(
             ObjectSubscription,
-            "_make_new_subscription_object",
+            "_start_run_task",
             lambda subscription: starts(subscription),
         ),
     ):
@@ -112,14 +112,24 @@ def make_client(
     return BacnetClient(
         bac0,
         initial_subscriptions=list(behaviours),
+        ip_mapping={},
         initial_update_timeout=TIMEOUT,
     )
 
 
+def subscriptions(client: BacnetClient) -> list[ObjectSubscription]:
+    """Every subscription, on every device"""
+    return [
+        subscription
+        for device in client.get_devices()
+        for subscription in device.get_subscriptions()
+    ]
+
+
 def statuses(client: BacnetClient) -> dict[SubscriptionID, SubscriptionStatus]:
     return {
-        subscription_id: client.get_subscription(subscription_id).get_status()
-        for subscription_id in client.get_subscription_ids()
+        subscription.get_subscription_id(): subscription.get_status()
+        for subscription in subscriptions(client)
     }
 
 
@@ -429,8 +439,8 @@ async def test_device_statistics(scripted_starts, retry_intervals):
     client.get_subscription(renewal_fails)._on_failed_subscription(False)
 
     reasons = {
-        id: client.get_subscription(id).not_responding_reason()
-        for id in client.get_subscription_ids()
+        subscription.get_subscription_id(): subscription.not_responding_reason()
+        for subscription in subscriptions(client)
     }
     assert reasons == {
         responsive: None,
@@ -442,7 +452,6 @@ async def test_device_statistics(scripted_starts, retry_intervals):
     }
 
     statistics = StatisticsController(client)
-    await statistics.initialise()
     await statistics._update_attributes()
     device_a = statistics._device_statistics[DEVICE_A.device_instance]
     device_b = statistics._device_statistics[DEVICE_B.device_instance]
@@ -477,7 +486,6 @@ async def test_device_statistics_error_does_not_stop_other_devices(
     )
     await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
     statistics = StatisticsController(client)
-    await statistics.initialise()
     device_a = statistics._device_statistics[DEVICE_A.device_instance]
     device_b = statistics._device_statistics[DEVICE_B.device_instance]
 
@@ -501,6 +509,78 @@ async def test_device_statistics_error_does_not_stop_other_devices(
         in loguru_caplog.text
     )
     assert "RuntimeError: statistics failed" in loguru_caplog.text
+
+
+async def test_statistics_lists_of_devices_hold_every_device(scripted_starts):
+    """They exist from construction, with room for every device"""
+    client = make_client(
+        scripted_starts,
+        {
+            subscription_id(DEVICE_A, 0): RESPONDS,
+            subscription_id(DEVICE_B, 0): RESPONDS,
+        },
+    )
+
+    statistics = StatisticsController(client)
+
+    assert statistics.active_devices.meta["shape"] == (2,)
+    assert statistics.inactive_devices.meta["shape"] == (2,)
+
+
+STATISTICS_ATTRIBUTES = {
+    "total_subscriptions",
+    "active_subscriptions",
+    "inactive_subscriptions",
+    "total_devices",
+    "count_active_devices",
+    "active_devices",
+    "count_inactive_devices",
+    "inactive_devices",
+    "running_tasks",
+    "undecodable_packets",
+}
+DEVICE_STATISTICS_ATTRIBUTES = {
+    "last_contact",
+    "seconds_since_contact",
+    "count_not_responding",
+    "not_responding",
+}
+
+
+async def test_statistics_update_every_attribute(scripted_starts, retry_intervals):
+    """A value an attribute refuses would stop it, and those after it, updating
+    on every scan. Both devices are active, so the list of inactive devices is
+    empty, and device B has an object not responding."""
+    client = make_client(
+        scripted_starts,
+        {
+            subscription_id(DEVICE_A, 0): RESPONDS,
+            subscription_id(DEVICE_B, 0): RESPONDS,
+            subscription_id(DEVICE_B, 1): REJECTED,
+        },
+    )
+    await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
+    statistics = StatisticsController(client)
+
+    # Each attribute updated, by its name and the device it is about (None if none)
+    updated: set[tuple[int | None, str]] = set()
+    controllers = {None: statistics, **statistics._device_statistics}
+    for device, controller in controllers.items():
+        for name, attribute in controller.attributes.items():
+
+            async def update(value, key=(device, name), original=attribute.update):
+                await original(value)
+                updated.add(key)
+
+            attribute.update = update  # type: ignore[method-assign]
+
+    await statistics._update_attributes()
+
+    assert updated == {(None, name) for name in STATISTICS_ATTRIBUTES} | {
+        (device, name)
+        for device in (DEVICE_A.device_instance, DEVICE_B.device_instance)
+        for name in DEVICE_STATISTICS_ATTRIBUTES
+    }
 
 
 def test_summarise_not_responding_keeps_short_lists():
@@ -536,6 +616,37 @@ def test_summarise_not_responding_cuts_a_description_too_long_to_fit():
     assert len(summary) == MAX_NOT_RESPONDING_LENGTH
     assert summary.startswith("analog-input:1 failed (xxx")
     assert summary.endswith("...")
+
+
+def utf8_length(text: str) -> int:
+    return len(text.encode())
+
+
+def test_summarise_not_responding_fits_non_ascii_text_in_bytes():
+    """The record holds UTF-8 bytes, and an error's message may not be ASCII"""
+    descriptions = [f"analog-input:{i} failed (Error: \u00e9chec)" for i in range(10)]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert utf8_length(summary) <= MAX_NOT_RESPONDING_LENGTH
+    *shown, more = summary.split("; ")
+    assert shown == descriptions[: len(shown)]
+    assert more == f"and {len(descriptions) - len(shown)} more"
+    # As many as fit: one more would not
+    longer = "; ".join(descriptions[: len(shown) + 1])
+    assert utf8_length(f"{longer}; and {len(descriptions) - len(shown) - 1} more") > (
+        MAX_NOT_RESPONDING_LENGTH
+    )
+
+
+def test_summarise_not_responding_cuts_non_ascii_text_in_bytes():
+    descriptions = ["analog-input:1 failed (" + "\u00e9" * 300 + ")", "analog-input:2"]
+
+    summary = summarise_not_responding(descriptions)
+
+    assert utf8_length(summary) <= MAX_NOT_RESPONDING_LENGTH
+    # Not cut part way through a character
+    assert summary == "analog-input:1 failed (" + "\u00e9" * 87 + "..."
 
 
 async def test_retries_continue_after_an_error(
@@ -630,7 +741,7 @@ async def deliver_iam(
 
 def fake_app(client: BacnetClient) -> FakeApp:
     """The FakeApp make_client gave the client"""
-    return cast(FakeApp, client._bacnet_client.this_application.app)
+    return cast(FakeApp, client._bac0.this_application.app)
 
 
 async def test_iams_are_still_processed_by_bacpypes3(scripted_starts):

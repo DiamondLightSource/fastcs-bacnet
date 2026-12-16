@@ -5,16 +5,38 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "fastcs-bacnet",
+            // Adds the gizmo's objects to local/gizmo_mapping.csv, starting it if it does
+            // not exist. Objects already in it are an error, so delete it to run again.
+            "name": "generate",
             "type": "debugpy",
             "request": "launch",
             "program": "/cache/venv-for/scratch/eyh46967/dev/bacnet/fastcs-bacnet/bin/fastcs-bacnet",
             "args": [
-                "/workspaces/fastcs-bacnet/src/fastcs_bacnet/data/examples/gizmo_EDE.xlsx",
-                "/workspaces/fastcs-bacnet/src/dls_bms/tests/",
-                "/workspaces/fastcs-bacnet/src/fastcs_bacnet/data/examples/device_ip_mapping.csv",
+                "generate",
+                "${workspaceFolder}/local/gizmo_mapping.csv",
+                "${workspaceFolder}/examples/device_ip_mapping.csv",
+                "${workspaceFolder}/examples/gizmo_EDE.xlsx",
             ],
-            "console": "integratedTerminal"
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            // Serves the gizmo's objects from the mapping file written by generate
+            "name": "serve",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "/cache/venv-for/scratch/eyh46967/dev/bacnet/fastcs-bacnet/bin/fastcs-bacnet",
+            "args": [
+                "serve",
+                "${workspaceFolder}/local/gizmo_mapping.csv",
+                "${workspaceFolder}/examples/device_ip_mapping.csv",
+                // The IOC's own device ID: a random one, for testing only
+                "random",
+                "--screens-dir",
+                "${workspaceFolder}/local/screens",
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false
         },
         {
             "name": "Debug Unit Test",
@@ -26,6 +48,27 @@
                 "debug-test"
             ],
             "console": "integratedTerminal",
-        }
+        },
+        {
+            "name": "serve (full BMS)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "/cache/venv-for/scratch/eyh46967/dev/bacnet/fastcs-bacnet/bin/fastcs-bacnet",
+            "args": [
+                "serve",
+                "${workspaceFolder}/local/BMS-EPICS-2026-09-01.xlsx",
+                "${workspaceFolder}/local/ip_map.csv",
+                // The IOC's own device ID: a random one, for testing only
+                "random",
+                "--screens-dir",
+                "${workspaceFolder}/local/screens-full",
+            ],
+            "env": {
+                // Serve PVs on this machine only, as SV-BM-SERV-01 serves the same names
+                "EPICS_CAS_INTF_ADDR_LIST": "127.0.0.1"
+            },
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
     ]
 }

@@ -1,3 +1,5 @@
+"""The FastCS controllers serving each object's present value as a PV"""
+
 from collections.abc import Mapping
 from typing import Any
 
@@ -9,14 +11,9 @@ from fastcs.datatypes import CommonMeta
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
 from fastcs_bacnet.core.BAC0.object_subscription import ObjectSubscription
-from fastcs_bacnet.core.BAC0.subscription_id import PVNode, SubscriptionID
+from fastcs_bacnet.core.BAC0.subscription_id import SubscriptionID
 from fastcs_bacnet.core.FastCS.archived_attribute import ArchivedAttrR
-from fastcs_bacnet.core.FastCS.bacnet_attributes import (
-    AnalogAttributeIO,
-    AnalogAttributeIORef,
-    BinaryAttributeIO,
-    BinaryAttributeIORef,
-)
+from fastcs_bacnet.core.served_names import PVNode
 
 # Seconds between archived samples of each kind of object, as in the existing
 # BMS.grp. Binary objects change rarely, so are only sampled every 1000 s, but
@@ -31,8 +28,9 @@ MAX_DESCRIPTION_LENGTH = MAX_STRING_SIZE - 1
 OBJECT_NAME_SEPARATOR = "'"
 
 
-class InvalidObjectTypeError(Exception):
-    pass
+class InvalidObjectTypeError(ValueError):
+    """Raised when an object is not of a type that can be served: only analog
+    and binary objects are"""
 
 
 class BacnetSubController(Controller):
@@ -45,7 +43,7 @@ class BacnetSubController(Controller):
         self,
         bacnet_client: BacnetClient,
         node: PVNode,
-        object_names: Mapping[SubscriptionID, str] | None = None,
+        object_names: Mapping[SubscriptionID, str],
     ):
         """
         Creates an attribute for each PV at this level of the PV name tree, and a
@@ -54,28 +52,21 @@ class BacnetSubController(Controller):
         Links each attribute to its object's CoV updates, so the attribute is
         updated with the object's present value
 
-        bacnet_client: NOT a BAC0.lite object but a BacnetClient object, holding the
-            subscriptions to the objects
-        node: the node of the PV name tree (see sort_dict) for this controller. Its
+        bacnet_client: holds the subscriptions to the objects
+        node: the node of the PV name tree (see pv_name_tree) for this controller. Its
             suffix maps the last part of each PV name here to the object's
             SubscriptionID, and its children are the nodes for the sub-controllers
         object_names: each object's BACnet name, which its PV's DESC is made
             from (see record_description). An object not in it has no DESC.
         """
-        super().__init__(
-            ios=[
-                AnalogAttributeIO(),
-                BinaryAttributeIO(),
-            ]
-        )
+        super().__init__()
 
-        object_names = object_names or {}
         self.add_attributes(bacnet_client, node.suffix, object_names)
 
         # Create subcontrollers
-        for device_name, child_node in node.children.items():
+        for part, child_node in node.children.items():
             controller = BacnetSubController(bacnet_client, child_node, object_names)
-            self.add_sub_controller(device_name, controller)
+            self.add_sub_controller(part, controller)
 
     def add_attributes(
         self,
@@ -119,12 +110,12 @@ def record_description(object_name: str) -> str | None:
 def create_object_attribute(
     subscription_id: SubscriptionID,
     object_name: str = "",
-) -> (
-    ArchivedAttrR[float, AnalogAttributeIORef]
-    | ArchivedAttrR[bool, BinaryAttributeIORef]
-):
+) -> ArchivedAttrR[float] | ArchivedAttrR[bool]:
     """
     The attribute serving an object's present value
+
+    It has no IO: FastCS never reads the object itself, as the attribute is
+    updated by a CoV callback instead (see set_subscription_callback).
 
     Every object's PV is archived, with a period depending on its type. The
     Archiver group file (see archiver.py) takes each object's period from the
@@ -144,19 +135,17 @@ def create_object_attribute(
         return ArchivedAttrR(
             float,
             archive_period=ANALOG_ARCHIVE_PERIOD,
-            io_ref=AnalogAttributeIORef(subscription_id=subscription_id),
             **meta,
         )
     if object_type.startswith("binary"):
         return ArchivedAttrR(
             bool,
             archive_period=BINARY_ARCHIVE_PERIOD,
-            io_ref=BinaryAttributeIORef(subscription_id=subscription_id),
             **meta,
         )
     raise InvalidObjectTypeError(
-        f"Bacnet object type was not recognised by BacnetSubcontroller "
-        f"object type: {object_type}"
+        f"Cannot serve {subscription_id}: object type {object_type} is not "
+        "analog or binary"
     )
 
 

@@ -260,6 +260,31 @@ async def test_failure_after_subscribing_is_reported_as_such():
     assert app.open == []
 
 
+async def test_failure_after_a_restart_does_not_report_an_earlier_renewal_error(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.refresh_error = AbortPDU(reason=AbortReason.noResponse)
+    await context.refresh_subscription()
+    await settle()
+
+    # Restarted after the failed renewal, it then fails for another reason
+    assert subscription.start_subscription_with_state(SubscriptionStatus.INACTIVE)
+    await settle()
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+    await settle()
+
+    last_message = loguru_caplog.records[-1].getMessage().splitlines()[0]
+    assert "ValueError: bad value" in last_message
+    assert "AbortPDU" not in last_message
+
+
 # How SUBSCRIPTION_ID appears in log messages
 SUBSCRIPTION_NAME = "analog-input,0 on device 1 at 10.0.0.1:47808"
 
@@ -320,4 +345,39 @@ async def test_bacnet_error_renewing_is_one_warning(
         "(AbortPDU: no-response)"
     ) in messages
     assert "Traceback" not in loguru_caplog.text
+    assert subscription.get_status() == SubscriptionStatus.INACTIVE
+
+
+async def test_failure_after_subscribing_is_not_logged_as_a_resubscription(
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+    await settle()
+
+    # An error, with the traceback after its first line
+    record = loguru_caplog.records[-1]
+    assert record.levelname == "ERROR"
+    assert record.getMessage().splitlines()[0] == (
+        f"Subscription to {SUBSCRIPTION_NAME} ended: failed (ValueError: bad value)"
+    )
+
+
+async def test_failure_after_subscribing_ends_the_wait_for_the_first_update():
+    app = FakeApp()
+    subscription = make_subscription(app)
+    assert subscription.start_subscription_with_state(SubscriptionStatus.NOT_STARTED)
+    await settle()
+
+    # It fails before sending any update
+    (context,) = app.open
+    context.values.put_nowait(ValueError("bad value"))
+
+    # Far longer than failing takes, so waiting for it all fails the test
+    assert await subscription.wait_for_first_response(timeout=5)
     assert subscription.get_status() == SubscriptionStatus.INACTIVE

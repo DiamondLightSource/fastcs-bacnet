@@ -1,3 +1,6 @@
+"""Running the IOC: BAC0, the subscriptions to every object, and FastCS
+serving them as PVs"""
+
 from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Interface
 from pathlib import Path
@@ -13,7 +16,6 @@ from fastcs.transports.epics.ca import EpicsCATransport
 from fastcs.transports.epics.options import EpicsCAOptions
 
 from fastcs_bacnet.core.BAC0.bacnet_client import BacnetClient
-from fastcs_bacnet.core.BAC0.subscription_id import sort_dict
 from fastcs_bacnet.core.FastCS.bacnet_subcontroller import (
     MAX_DESCRIPTION_LENGTH,
     BacnetSubController,
@@ -27,6 +29,7 @@ from fastcs_bacnet.core.pv_mapping import PvMappingEntry, pv_names_dict
 from fastcs_bacnet.core.served_names import (
     check_not_under_ioc_name,
     plan_served_names,
+    pv_name_tree,
 )
 
 DEFAULT_SCREENS_DIR = Path("./screens")
@@ -56,12 +59,11 @@ async def fastcs_bacnet(
     bacnet_address: IPv4Interface | None = None,
     screens_dir: Path = DEFAULT_SCREENS_DIR,
     ioc_name: str = DEFAULT_IOC_NAME,
-    ip_mapping: Mapping[int, MappedDevice] | None = None,
+    ip_mapping: Mapping[int, MappedDevice],
 ):
     """
-    Runs the fastcs-bacnet application on the passed in subscriptions
-
-    This will start a FastCS EPICS IOC using the Channel Access protocol.
+    Runs the IOC: subscribes to every object in entries, and serves each as its
+    PV with FastCS over Channel Access, with the IOC's statistics PVs
 
     entries: The objects to serve, as read from the mapping file: each one's
         PV name, and its BACnet name, which the PV's DESC is made from (see
@@ -93,7 +95,7 @@ async def fastcs_bacnet(
     pv_names = pv_names_dict(entries)
     check_not_under_ioc_name(pv_names.values(), ioc_name)
     served_names = plan_served_names(pv_names)
-    sorted_dict = sort_dict(served_names.names)
+    pv_tree = pv_name_tree(served_names.names)
 
     if served_names.aliases:
         logger.info(
@@ -143,16 +145,16 @@ async def fastcs_bacnet(
         controllers: list[Controller] = []
 
         # Create each top level Controller
-        for key, val in sorted_dict.items():
-            controller = BacnetSubController(bacnet_client, val, object_names)
-            controller.set_path([key])
+        for device_name, node in pv_tree.items():
+            controller = BacnetSubController(bacnet_client, node, object_names)
+            controller.set_path([device_name])
             controllers.append(controller)
 
         statistics_controller = StatisticsController(bacnet_client)
         statistics_controller.set_path([ioc_name, STATISTICS_NAME])
         controllers.append(statistics_controller)
 
-        # Note that this would more properly be some kind of one-time initalisation in
+        # Note that this would more properly be some kind of one-time initialisation in
         # FastCS, but no such hook exists. Fortunately it's safe to start updating
         # attributes before FastCS has started, so this is not a problem.
         await bacnet_client.start_subscriptions()

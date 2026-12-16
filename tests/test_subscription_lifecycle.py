@@ -1,6 +1,6 @@
-# Tests of what happens to a subscription when renewing it fails, against dummy
-# BACnet devices on the local machine, with no mocks between BacnetClient and
-# BACpypes3.
+# Tests of what happens to a subscription when making or renewing it fails,
+# against dummy BACnet devices on the local machine, with no mocks between
+# BacnetClient and BACpypes3.
 #
 # Renewals are made to fail in two ways:
 # - the device goes away, so the renewal gets no response
@@ -40,7 +40,7 @@ from tests.conftest import (
     bac0_client,
     create_bacnet_server,
 )
-from tests.dummy.BAC0.device import Device
+from tests.dummy_device import DummyDevice
 
 OBJECT_NAME = "OBJ"
 DEVICE_ID = 600
@@ -62,7 +62,7 @@ class Setup:
     """A client subscribed to one object on a dummy device"""
 
     port: int
-    server: Device
+    server: DummyDevice
     client: BacnetClient
     subscription: ObjectSubscription
     device: DeviceSubscription
@@ -74,10 +74,10 @@ class Setup:
     @property
     def contexts(self) -> dict:
         """Subscriptions BACpypes3 is holding open, by address and process id"""
-        return self.client._bacnet_client.this_application.app._cov_contexts  # type: ignore[attr-defined]
+        return self.client._bac0.this_application.app._cov_contexts  # type: ignore[attr-defined]
 
 
-def make_server(port: int) -> Device:
+def make_server(port: int) -> DummyDevice:
     return create_bacnet_server(
         DeviceData(
             "Device",
@@ -100,7 +100,7 @@ async def wait_until(condition: Callable[[], bool], timeout: float, what: str):
 async def deliveries_of(setup: Setup, value: float, wait: float = 0.5) -> int:
     """Set the object's value on the device, and count how often it is delivered"""
     setup.deliveries.clear()
-    setup.server._bac0_device[OBJECT_NAME].presentValue = value  # type: ignore[index]
+    setup.server.set_value(OBJECT_NAME, value)
     await asyncio.sleep(wait)
     return setup.deliveries.count(value)
 
@@ -119,7 +119,7 @@ async def restart_as_on_iam(setup: Setup):
 
 def send_iam(setup: Setup):
     """Make the device send an I-Am to the client, as a device does when it starts"""
-    setup.server._bac0_device.this_application.app.i_am(  # type: ignore[attr-defined]
+    setup.server.bac0.this_application.app.i_am(  # type: ignore[attr-defined]
         Address(f"{BACNET_SERVER_IP}:{CLIENT_PORT}")
     )
 
@@ -148,6 +148,7 @@ async def setup(
         client = BacnetClient(
             bac0,
             initial_subscriptions=[subscription_id],
+            ip_mapping={},
             subscription_lifetime=lifetime,
             initial_update_timeout=INITIAL_UPDATE_TIMEOUT,
         )
@@ -211,6 +212,37 @@ async def wait_for_renewal_failure(setup: Setup):
         lambda: False in setup.failures, 3 * LIFETIME, "the renewal to fail"
     )
     setup.failures.clear()
+
+
+async def test_subscribing_to_a_missing_device_is_no_response(
+    unused_tcp_port_factory,
+    bac0_config_reduce_apdu_retries: Path,
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    """BACpypes3 reports a device that is not there as not responding, which is
+    logged in one line, without a traceback, as it is expected"""
+    missing = SubscriptionID(
+        IPv4SocketAddress(BACNET_SERVER_IP, unused_tcp_port_factory(), DEVICE_ID),
+        ObjectIdentifier("analog-output", 1),
+    )
+
+    async with bac0_client(
+        ip=BACNET_SERVER_IP, json_file=str(bac0_config_reduce_apdu_retries)
+    ) as bac0:
+        client = BacnetClient(
+            bac0,
+            initial_subscriptions=[missing],
+            ip_mapping={},
+            initial_update_timeout=INITIAL_UPDATE_TIMEOUT,
+        )
+        await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
+
+        assert client.get_subscription(missing).not_responding_reason() == (
+            "no response"
+        )
+
+    assert f"Subscription to {missing} failed: no response" in loguru_caplog.text
+    assert "Traceback" not in loguru_caplog.text
 
 
 async def test_failed_renewals_do_not_leave_old_subscriptions(setup: Setup):

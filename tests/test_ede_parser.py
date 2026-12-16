@@ -29,7 +29,7 @@ from fastcs_bacnet.core.pv_mapping import PvMappingEntry
 from fastcs_bacnet.core.served_names import ServedNameError
 
 REPO_ROOT = Path(__file__).parent.parent
-EXAMPLES_DIR = REPO_ROOT / "src" / "fastcs_bacnet" / "data" / "examples"
+EXAMPLES_DIR = REPO_ROOT / "examples"
 EDE_FILE = EXAMPLES_DIR / "gizmo_EDE.xlsx"
 EXAMPLE_DEVICE = 2098177
 
@@ -329,7 +329,7 @@ def test_read_ede_errors(tmp_path: Path, rows: list[list[Any]], error: str):
 
 def test_read_ede_ifm_example():
     """An EDE file as supplied by IFM, with text cells and its own headings"""
-    objects = read_ede(str(REPO_ROOT / "data" / "examples" / "test_EDE.xlsx"))
+    objects = read_ede(str(REPO_ROOT / "tests" / "data" / "ifm_EDE.xlsx"))
 
     assert objects[0] == EdeObject(
         9, 16864, "DEB'1stFlr'B1.1.01'NatV'B1.1.17'TR", 2, 317, "Room temperature"

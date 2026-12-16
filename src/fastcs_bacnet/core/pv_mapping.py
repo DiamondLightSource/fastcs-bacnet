@@ -1,6 +1,7 @@
+"""Reading and writing the mapping file, of every object served and its PV
+name"""
+
 import csv
-import math
-import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -13,7 +14,9 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
     ObjectIdentifier,
     SubscriptionID,
 )
+from fastcs_bacnet.core.files import cell_text, write_atomically
 from fastcs_bacnet.core.ip_mapping import MappedDevice, check_devices_mapped
+from fastcs_bacnet.core.messages import repeated_message
 
 # Column headings of the BMS to EPICS mapping file supplied to IFM
 MAPPING_COLUMNS = [
@@ -27,8 +30,6 @@ MAPPING_COLUMNS = [
 ]
 MAPPING_SHEET_NAME = "epics-bars-output"
 MAPPING_FILE_SUFFIXES = (".csv", ".xlsx")
-# Most problems listed in an error message about a mapping file
-MAX_PROBLEMS_LISTED = 10
 # Only the analog and binary input, output and value object types are supported
 MAX_OBJECT_TYPE = 5
 
@@ -48,11 +49,12 @@ class PvMappingEntry:
     subscription_id: identifies the device and object
     object_type: BACnet object type code, as given in the EDE file (e.g. 0 for
         analog-input)
-    object_name: BACnet object name from the EDE file
-    object_description: description from the EDE file, empty if there is none
+    object_name: BACnet object name, from the mapping file or the EDE file
+    object_description: its description, from the same file, empty if there is
+        none
     pv_name: full name of the EPICS PV
-    device_description: description of the device, from the mapping file, empty
-        if there is none
+    device_description: description of the device, from the mapping file, or for
+        a device new to it the Device to IP mapping file; empty if there is none
     """
 
     subscription_id: SubscriptionID
@@ -110,9 +112,9 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     """
     Write the BMS to EPICS mapping file, as CSV or Excel depending on its suffix
 
-    Rows are sorted by device, object type and object instance. Any missing parent
-    directories are created. The file is written under a temporary name and then
-    renamed, so a reader never sees a partially written file.
+    Rows are sorted by device, object type and object instance. It is written
+    with write_atomically, so a reader never sees a partially written file, and
+    an existing file is left as it was if writing fails.
 
     entries: the objects to write, one row each
     file_path: destination, ending in .csv or .xlsx
@@ -133,28 +135,15 @@ def write_pv_mapping(entries: Iterable[PvMappingEntry], file_path: str | Path) -
     ]
     data = pandas.DataFrame(rows, columns=MAPPING_COLUMNS)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the real suffix so pandas still recognises the format
-    temp_path = path.with_name(f".{path.stem}.tmp{path.suffix}")
-    try:
+    def write(temp_path: Path) -> None:
         if path.suffix.lower() == ".csv":
             data.to_csv(temp_path, index=False)
         else:
             data.to_excel(
                 temp_path, sheet_name=MAPPING_SHEET_NAME, index=False, engine="openpyxl"
             )
-        os.replace(temp_path, path)
-    finally:
-        temp_path.unlink(missing_ok=True)
 
-
-def _cell_text(value: object) -> str:
-    """Convert a cell to text, dropping the ".0" Excel may store whole numbers with"""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
+    write_atomically(path, write)
 
 
 def _read_rows(path: Path) -> list[list[str]]:
@@ -163,26 +152,7 @@ def _read_rows(path: Path) -> list[list[str]]:
         with path.open(newline="", encoding="utf-8-sig") as file:
             return [[cell.strip() for cell in row] for row in csv.reader(file)]
     data = pandas.read_excel(path, sheet_name=0, header=None, dtype=object)
-    return [[_cell_text(value) for value in row] for row in data.values.tolist()]
-
-
-def _repeated(
-    description: str, rows_by_value: dict[str, list[int]], path: Path
-) -> str | None:
-    """Describe the values more than one row has, or return None if there are none"""
-    repeated = [
-        f"{value} (rows {', '.join(str(row) for row in rows)})"
-        for value, rows in rows_by_value.items()
-        if len(rows) > 1
-    ]
-    if not repeated:
-        return None
-    unlisted = len(repeated) - MAX_PROBLEMS_LISTED
-    more = f"; and {unlisted} more" if unlisted > 0 else ""
-    return (
-        f"{len(repeated)} {description}(s) appear more than once in {path}: "
-        f"{'; '.join(repeated[:MAX_PROBLEMS_LISTED])}{more}"
-    )
+    return [[cell_text(value) for value in row] for row in data.values.tolist()]
 
 
 def read_pv_mapping(
@@ -194,7 +164,7 @@ def read_pv_mapping(
     The file has the columns of MAPPING_COLUMNS, in that order, as written by
     write_pv_mapping or supplied by IFM, as CSV or Excel depending on its suffix.
     The columns are read by position, so the spelling of the headings does not
-    matter, and a file with no heading row (e.g. dls_bms's master.csv) is read too.
+    matter, and a file with no heading row is read too.
 
     ip_mapping: the address of each device, which every device in the file must
         have (see parse_ip_mapping_file)
@@ -250,7 +220,7 @@ def read_pv_mapping(
         ("object", rows_by_object),
         ("PV name", rows_by_name),
     ):
-        repeated = _repeated(description, rows_by_value, path)
+        repeated = repeated_message(description, rows_by_value, str(path))
         if repeated:
             raise PvMappingFileError(repeated)
 

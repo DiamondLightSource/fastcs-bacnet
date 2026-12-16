@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from fastcs_bacnet.core import archiver
+from fastcs_bacnet.core import files
 from fastcs_bacnet.core.archiver import (
     ArchivedPv,
     archived_pvs,
@@ -200,7 +200,7 @@ def test_group_file_failing_to_write_leaves_existing_file(
     def fail(*_args: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(archiver.os, "replace", fail)
+    monkeypatch.setattr(files.os, "replace", fail)
 
     with pytest.raises(OSError, match="disk full"):
         write_group_file([ArchivedPv("D:E", 1000)], path)

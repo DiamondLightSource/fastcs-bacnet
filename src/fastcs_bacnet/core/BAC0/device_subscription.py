@@ -1,3 +1,6 @@
+"""The subscriptions to one device's objects: starting them, retrying them,
+and renewing them when the device restarts"""
+
 import asyncio
 import contextlib
 import time
@@ -39,10 +42,14 @@ type SubscriptionStep = Callable[[ObjectSubscription], Awaitable[bool]]
 
 class DeviceSubscription:
     """
-    Stores all subscriptions to a specific device
+    The subscriptions to one device's objects, and when they are started
 
-    For recording and handling down subscriptions
-    An intermediate between BacnetClient and ObjectSubscription s
+    Its subscriptions are started one at a time, and if the device does not
+    respond, the rest are left until it is heard from again (see
+    _for_each_subscription). Inactive subscriptions are retried when it is heard
+    from (see _retry_inactive_subscriptions), and its I-Am, as when it restarts,
+    renews its active subscriptions and starts its inactive ones (see
+    _handle_iams).
     """
 
     _object_subscriptions: dict[ObjectIdentifier, ObjectSubscription]
@@ -62,7 +69,7 @@ class DeviceSubscription:
 
     def __init__(
         self,
-        bacnet_client: lite,
+        bac0: lite,
         socket_address: IPv4SocketAddress,
         initial_update_timeout: float = 30.0,
     ):
@@ -70,7 +77,7 @@ class DeviceSubscription:
         Initialises variables and starts the I-Am handling and retry processes.
         BacnetClient passes on the device's I-Ams, see iam_received.
 
-        bacnet_client: BAC0 device object for listening to Bacnet network
+        bac0: The BAC0 application BACnet is sent and received with
         socket_address: Address of the device this object represents
         initial_update_timeout: Longest time (in seconds) to wait for the first
             update from a subscription before starting the next one. It should
@@ -78,7 +85,7 @@ class DeviceSubscription:
             times retries), so that an unreachable device is noticed.
         """
 
-        self._bacnet_client = bacnet_client
+        self._bac0 = bac0
         self._socket_address = socket_address
         self._initial_update_timeout = initial_update_timeout
         self._object_subscriptions = {}
@@ -113,7 +120,7 @@ class DeviceSubscription:
         subscription_id = SubscriptionID(self._socket_address, object_id)
 
         object_subscription = ObjectSubscription(
-            self._bacnet_client,
+            self._bac0,
             subscription_id,
             lifetime=lifetime,
         )
@@ -147,12 +154,6 @@ class DeviceSubscription:
     def get_created(self) -> float:
         """When (time.time()) this started tracking the device"""
         return self._created
-
-    def get_subscription_ids(self) -> set[SubscriptionID]:
-        return {
-            subscription.get_subscription_id()
-            for subscription in self._object_subscriptions.values()
-        }
 
     def iam_received(self, device_instance: int):
         """
@@ -191,7 +192,7 @@ class DeviceSubscription:
                 # One pass after the other, with no retry between them
                 async with self._start_lock:
                     if await self._for_each_subscription(
-                        SubscriptionStatus.ACTIVE, renew
+                        SubscriptionStatus.ACTIVE, ObjectSubscription.renew
                     ):
                         await self._for_each_subscription(
                             SubscriptionStatus.INACTIVE,
@@ -206,9 +207,10 @@ class DeviceSubscription:
 
     async def _retry_inactive_subscriptions(self):
         """
-        Indefinitely retries inactive subscriptions when the device is heard from,
-        at most once per RETRY_INTERVAL. Subscriptions the device refused are only
-        retried once per REFUSED_RETRY_INTERVAL.
+        Indefinitely retries inactive subscriptions when an update arrives from
+        the device, at most once per RETRY_INTERVAL, and every
+        REFUSED_RETRY_INTERVAL if none does. Subscriptions the device refused are
+        only retried once per REFUSED_RETRY_INTERVAL.
         """
         loop = asyncio.get_running_loop()
         next_refused_retry = loop.time() + REFUSED_RETRY_INTERVAL
@@ -248,8 +250,8 @@ class DeviceSubscription:
 
         Each subscription is given until its first update arrives, it fails, or
         the initial update timeout passes before the next is started. If the
-        device does not respond, the rest are left until it sends an I-Am (see
-        _for_each_subscription).
+        device does not respond, the rest are left until it is heard from again
+        (see _for_each_subscription).
         """
         async with self._start_lock:
             await self._for_each_subscription(
@@ -269,9 +271,11 @@ class DeviceSubscription:
 
         include_refused: False to leave out subscriptions the device refused
 
-        If the device does not respond at all, the rest are left until it sends
-        an I-Am rather than each waiting for the request to time out. Those not
-        started yet are marked inactive, so they are started then.
+        If the device does not respond at all, the rest are left, rather than
+        each waiting for the request to time out. Those not started yet are
+        marked inactive, so they are started with the other inactive ones: on the
+        device's next I-Am (see _handle_iams), or by the retries (see
+        _retry_inactive_subscriptions).
 
         Returns False if the device did not respond
         """
@@ -289,7 +293,7 @@ class DeviceSubscription:
                     later.mark_inactive()
                 logger.warning(
                     f"Device {self._socket_address} did not respond, leaving "
-                    f"{len(skipped)} more subscription(s) until it sends an I-Am"
+                    f"{len(skipped)} more subscription(s) until it is heard from again"
                 )
                 return False
         return True
@@ -318,8 +322,3 @@ class DeviceSubscription:
             return not subscription.device_unreachable()
 
         return start
-
-
-async def renew(subscription: ObjectSubscription) -> bool:
-    """The step that renews a subscription, see ObjectSubscription.renew"""
-    return await subscription.renew()

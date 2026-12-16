@@ -1,3 +1,6 @@
+"""Running the callbacks for an object's CoV updates, so that one failing
+cannot stop the others"""
+
 import asyncio
 from collections.abc import Callable, Coroutine
 from inspect import iscoroutinefunction
@@ -18,8 +21,8 @@ type AsyncCovCallback = Callable[[PropertyIdentifier, Any], Coroutine[None, None
 type CovCallback = SyncCovCallback | AsyncCovCallback
 
 
-class NotCallableError(Exception):
-    pass
+class NotCallableError(TypeError):
+    """Raised when something added to a CovCallbackHolder is not callable"""
 
 
 class CovCallbackHolder:
@@ -52,11 +55,10 @@ class CovCallbackHolder:
         for getting or removing
         """
 
-        if self.is_sync_callback(callback):
-            self._sync_callbacks.append(callback)
-        # required for Pyright to infer f's type
-        elif self.is_async_callback(callback):
+        if self.is_async_callback(callback):
             self._async_callbacks.append(callback)
+        elif self.is_sync_callback(callback):
+            self._sync_callbacks.append(callback)
         else:
             raise NotCallableError(
                 "Callback added to CovCallbackHolder is not callable"
@@ -132,9 +134,9 @@ class CovCallbackHolder:
         except Exception:
             logger.exception("Error raised in CoV async callback: ")
 
-    # seems silly to have 2 inverse functions but they are necessary as they are guards
+    # Two functions, as each is a type guard for its own kind of callback
     def is_sync_callback(self, callback: CovCallback) -> TypeGuard[SyncCovCallback]:
-        return not iscoroutinefunction(callback)
+        return callable(callback) and not iscoroutinefunction(callback)
 
     def is_async_callback(self, callback: CovCallback) -> TypeGuard[AsyncCovCallback]:
         return iscoroutinefunction(callback)

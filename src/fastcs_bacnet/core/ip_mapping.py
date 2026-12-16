@@ -1,3 +1,5 @@
+"""Reading the Device to IP mapping file, which gives every device's address"""
+
 import csv
 import ipaddress
 from collections.abc import Iterable, Iterator, Mapping

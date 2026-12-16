@@ -10,17 +10,16 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-description = "Reads bacnet data to an IOC"
+description = "Serves the BACnet objects of a building management system as EPICS PVs with FastCS"
 dependencies = [
     "BAC0>=v2026.07.25",
     "fastcs[epicsca] >= 0.15.0",
     "epicscorelibs",
     "pandas",
     "configobj",
-    "xlrd",
     "openpyxl",
     "psutil>=7.2.2",
-] # Add project dependencies here, e.g. ["click", "numpy"]
+]
 dynamic = ["version"]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -31,7 +30,6 @@ requires-python = ">=3.12"
 dev = [
     "aioca",
     "copier",
-    "matplotlib",
     "pre-commit",
     "pyright",
     "pytest",
@@ -67,7 +65,7 @@ where = ["src", "src/dls_bms"]
 include = ["fastcs_bacnet*", "dls_bms"]
 
 [tool.setuptools.package-data]
-fastcs_bacnet = ["data/bms.ini", "data/examples/*"]
+fastcs_bacnet = ["data/bms.ini"]
 
 
 [tool.setuptools_scm]

@@ -1,3 +1,6 @@
+import re
+from collections import defaultdict
+
 import pytest
 
 from fastcs_bacnet.core.BAC0.subscription_id import (
@@ -7,10 +10,13 @@ from fastcs_bacnet.core.BAC0.subscription_id import (
 )
 from fastcs_bacnet.core.served_names import (
     IocNameClashError,
+    PvNameClashError,
+    PVNode,
     ServedNameError,
     ServedNames,
     check_not_under_ioc_name,
     plan_served_names,
+    pv_name_tree,
 )
 
 DEVICE = IPv4SocketAddress("10.0.0.1", 47808, 100)
@@ -184,3 +190,96 @@ def test_pv_names_under_the_ioc_name_are_listed():
             ["SV-BM-SERV-02:GF:BO2", "SV-BM-X-01:AI1", "SV-BM-SERV-02:AI1"],
             "SV-BM-SERV-02",
         )
+
+
+# pv_name_tree: arranging the names in the tree FastCS controllers are built from
+
+
+def test_pv_name_tree_creates_expected_structure():
+    """Test that pv_name_tree arranges PV names as expected"""
+
+    sub_1 = object_id("analog-input", 1)
+    sub_2 = object_id("analog-input", 2)
+    sub_3 = object_id("analog-input", 3)
+    sub_4 = object_id("analog-input", 4)
+    sub_5 = object_id("analog-input", 5)
+    sub_6 = object_id("analog-input", 6)
+    sub_7 = object_id("analog-input", 7)
+
+    test_data = {
+        sub_1: "ABC:DEF:JKL",
+        sub_2: "ABC:DEF:123",
+        sub_3: "ABC:DEF:GHI",
+        sub_4: "ABC:DEF:XYZ:LLL",
+        sub_5: "ABC:456",
+        sub_6: "ABC:789",
+        sub_7: "ZZZ:AAA",
+    }
+
+    dict_under_test = pv_name_tree(test_data)
+
+    # Create expected test data
+    expected_dict = defaultdict(PVNode)
+    expected_dict["ABC"].children["DEF"].suffix["JKL"] = sub_1
+    expected_dict["ABC"].children["DEF"].suffix["123"] = sub_2
+    expected_dict["ABC"].children["DEF"].suffix["GHI"] = sub_3
+    expected_dict["ABC"].children["DEF"].children["XYZ"].suffix["LLL"] = sub_4
+    expected_dict["ABC"].suffix["456"] = sub_5
+    expected_dict["ABC"].suffix["789"] = sub_6
+    expected_dict["ZZZ"].suffix["AAA"] = sub_7
+
+    assert dict_under_test == expected_dict
+
+
+def test_pv_name_tree_rejects_duplicate_pvs():
+    """Test we cannot create duplicate PVs"""
+    sub_1 = object_id("analog-input", 1)
+    sub_2 = object_id("analog-input", 2)
+
+    test_data = {sub_1: "ABC:DEF:123", sub_2: "ABC:DEF:123"}
+
+    with pytest.raises(ValueError):
+        pv_name_tree(test_data)
+
+
+@pytest.mark.parametrize(
+    "pv_names",
+    [
+        ["A:B", "A:B:C"],
+        ["A:B:C", "A:B"],
+        ["A:B", "A:B:C:D"],
+        ["A", "A:B"],
+    ],
+)
+def test_pv_name_tree_rejects_pv_names_that_start_other_pv_names(
+    pv_names: list[str],
+):
+    """FastCS cannot serve both: the end of the shorter name would be both an
+    attribute and a sub-controller"""
+    shorter, longer = sorted(pv_names, key=len)
+    test_data = {
+        object_id("analog-input", instance): pv_name
+        for instance, pv_name in enumerate(pv_names)
+    }
+
+    with pytest.raises(
+        PvNameClashError,
+        match=f"^1 PV name.*: {re.escape(f'{shorter} is also the start of {longer}')}$",
+    ):
+        pv_name_tree(test_data)
+
+
+def test_pv_name_tree_lists_each_pv_name_that_starts_others():
+    pv_names = ["A:B", "A:B:C", "A:B:D", "X:Y", "X:Y:Z", "OK:1"]
+    test_data = {
+        object_id("analog-input", instance): pv_name
+        for instance, pv_name in enumerate(pv_names)
+    }
+
+    with pytest.raises(PvNameClashError) as error:
+        pv_name_tree(test_data)
+
+    assert str(error.value).endswith(
+        ": A:B is also the start of A:B:C and 1 other PV name(s); "
+        "X:Y is also the start of X:Y:Z"
+    )
