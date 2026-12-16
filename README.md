@@ -345,11 +345,17 @@ $ docker run --rm --network host \
 ```
 
 In Kubernetes it runs from the `bms-services` repository's `bms-ioc` service, with
-the mapping file and Device to IP mapping file in the service's `config/`
-directory and the screens written to `/epics/opi`, where the `bms-epics-opis`
-service serves them to Phoebus over HTTP. A `config/` directory becomes a
-Kubernetes ConfigMap, which is limited to 1 MiB, so the full BMS mapping file has to
-be supplied on a persistent volume instead.
+the screens written to `/epics/opi`, where the `bms-epics-opis` service serves
+them to Phoebus over HTTP. The Device to IP mapping file is in the service's
+`config/` directory, mounted at `/epics/ioc/config`. A `config/` directory
+becomes a Kubernetes ConfigMap, which is limited to 1 MiB, too small for the
+mapping file of the whole BMS, so the mapping file is in the service's
+`mapping/` directory instead. Before the IOC starts, an init container clones
+`bms-services` (only the files it needs), checks out the commit Argo CD
+deployed, and copies the mapping file to a volume the IOC reads at
+`/epics/ioc/mapping`. The service's `rebootEveryCommit` setting gives the init
+container that commit, and restarts the IOC on every commit to `bms-services`,
+so the IOC always serves the mapping file committed with its configuration.
 
 ## Creating the first files from the BMS XML export
 
