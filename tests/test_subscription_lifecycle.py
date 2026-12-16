@@ -1,6 +1,6 @@
-# Tests of what happens to a subscription when renewing it fails, against dummy
-# BACnet devices on the local machine, with no mocks between BacnetClient and
-# BACpypes3.
+# Tests of what happens to a subscription when making or renewing it fails,
+# against dummy BACnet devices on the local machine, with no mocks between
+# BacnetClient and BACpypes3.
 #
 # Renewals are made to fail in two ways:
 # - the device goes away, so the renewal gets no response
@@ -212,6 +212,37 @@ async def wait_for_renewal_failure(setup: Setup):
         lambda: False in setup.failures, 3 * LIFETIME, "the renewal to fail"
     )
     setup.failures.clear()
+
+
+async def test_subscribing_to_a_missing_device_is_no_response(
+    unused_tcp_port_factory,
+    bac0_config_reduce_apdu_retries: Path,
+    loguru_caplog: pytest.LogCaptureFixture,
+):
+    """BACpypes3 reports a device that is not there as not responding, which is
+    logged in one line, without a traceback, as it is expected"""
+    missing = SubscriptionID(
+        IPv4SocketAddress(BACNET_SERVER_IP, unused_tcp_port_factory(), DEVICE_ID),
+        ObjectIdentifier("analog-output", 1),
+    )
+
+    async with bac0_client(
+        ip=BACNET_SERVER_IP, json_file=str(bac0_config_reduce_apdu_retries)
+    ) as bac0:
+        client = BacnetClient(
+            bac0,
+            initial_subscriptions=[missing],
+            ip_mapping={},
+            initial_update_timeout=INITIAL_UPDATE_TIMEOUT,
+        )
+        await asyncio.wait_for(client.start_subscriptions(), START_TIMEOUT)
+
+        assert client.get_subscription(missing).not_responding_reason() == (
+            "no response"
+        )
+
+    assert f"Subscription to {missing} failed: no response" in loguru_caplog.text
+    assert "Traceback" not in loguru_caplog.text
 
 
 async def test_failed_renewals_do_not_leave_old_subscriptions(setup: Setup):

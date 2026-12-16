@@ -382,8 +382,7 @@ $ uv run pytest        # or just the tests
 The repository also has a VS Code dev container in `.devcontainer/`.
 
 The tests run dummy BACnet devices on the local machine, so they need no BMS
-network. A few tests in `tests/test_bacnet.py` need a network interface with an
-IPv4 address, and fail without one.
+network.
 
 ### Running the IOC against a dummy device
 
