@@ -132,16 +132,18 @@ file by hand.
 fastcs-bacnet generate MAPPING IP_MAPPING EDE_FILE [--archiver-out PATH] [--ioc-name NAME] [--log-level LEVEL]
 ```
 
-For example, to add the gizmo's objects to `gizmo_mapping.csv`:
+For example, to add the gizmo's objects to `local/gizmo_mapping.csv` (in a
+clone of this repository, git ignores `local/`, which is for files like these
+that are never committed):
 
 ```console
-$ fastcs-bacnet generate gizmo_mapping.csv \
+$ fastcs-bacnet generate local/gizmo_mapping.csv \
     examples/device_ip_mapping.csv \
     examples/gizmo_EDE.xlsx \
-    --archiver-out BMS.grp
-W Mapping file gizmo_mapping.csv does not exist, so starting a new one
-I Wrote Archiver group of 12 PVs to BMS.grp
-I Added 3 new object(s) to gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
+    --archiver-out local/BMS.grp
+W Mapping file local/gizmo_mapping.csv does not exist, so starting a new one
+I Wrote Archiver group of 12 PVs to local/BMS.grp
+I Added 3 new object(s) to local/gizmo_mapping.csv, which had 0, including 1 new device(s): 2098177
 I New PV SV-BM-EHAHU-10:GF:GIZ:AI6 for device 2098177 object 0:6 (DH'GF'Giz'AI6)
 I New PV SV-BM-EHAHU-10:GF:GIZ:AO4 for device 2098177 object 1:4 (DH'GF'Giz'AO4)
 I New PV SV-BM-EHAHU-10:GF:GIZ:BO3 for device 2098177 object 4:3 (DH'GF'Giz'BO3)
@@ -204,8 +206,8 @@ fastcs-bacnet serve MAPPING IP_MAPPING DEVICE_ID [--bacnet-network NETWORK] [--c
 For example, to serve the gizmo's objects, letting BAC0 pick the IOC's device ID:
 
 ```console
-$ fastcs-bacnet serve gizmo_mapping.csv examples/device_ip_mapping.csv \
-    random --screens-dir screens
+$ fastcs-bacnet serve local/gizmo_mapping.csv examples/device_ip_mapping.csv \
+    random --screens-dir local/screens
 ```
 
 Option             | Default         | Meaning
@@ -338,8 +340,8 @@ Each release is published as a container image whose entry point is
 $ docker run --rm --network host \
     -v $PWD:/data \
     ghcr.io/diamondlightsource/fastcs-bacnet:<version> \
-    serve /data/gizmo_mapping.csv /data/device_ip_mapping.csv random \
-    --screens-dir /data/screens
+    serve /data/local/gizmo_mapping.csv /data/examples/device_ip_mapping.csv random \
+    --screens-dir /data/local/screens
 ```
 
 In Kubernetes it runs from the `bms-services` repository's `bms-ioc` service, with
@@ -397,14 +399,14 @@ $ uv run python -m tests.dummy_device
 The IOC and the device both need BACnet's port, 47808, so the device is at
 127.0.0.2 and the IOC at 127.0.0.1. Both are this machine on Linux, where all of
 127.0.0.0/8 is the loopback interface. In another terminal, make a Device to IP
-mapping file, `dummy_ip_map.csv`:
+mapping file, `local/dummy_ip_map.csv`:
 
 ```csv
 device,ip,description
 456,127.0.0.2,Dummy device
 ```
 
-and a mapping file, `dummy_mapping.csv`:
+and a mapping file, `local/dummy_mapping.csv`:
 
 ```csv
 Device,Device description,Type,Instance,Object BACnet name,Object description,EPICS name
@@ -416,8 +418,8 @@ Device,Device description,Type,Instance,Object BACnet name,Object description,EP
 Then serve them, with BACnet and Channel Access both on 127.0.0.1:
 
 ```console
-$ uv run fastcs-bacnet serve dummy_mapping.csv dummy_ip_map.csv 1234 \
-    --bacnet-network 127.0.0.0/8 --ca-network 127.0.0.0/8
+$ uv run fastcs-bacnet serve local/dummy_mapping.csv local/dummy_ip_map.csv 1234 \
+    --bacnet-network 127.0.0.0/8 --ca-network 127.0.0.0/8 --screens-dir local/screens
 ```
 
 and, in a third terminal, read the PVs, which change every 5 seconds:
