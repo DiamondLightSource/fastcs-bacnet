@@ -13,18 +13,7 @@ from BAC0.scripts.Lite import Lite
 from bacpypes3.primitivedata import PropertyIdentifier
 from fastcs.logging import LogLevel, configure_logging, intercept_std_logger, logger
 
-from tests.dummy.BAC0.bacnet_object import (
-    AnalogInputObject,
-    AnalogOutputObject,
-    AnalogValueObject,
-    BinaryInputObject,
-    BinaryOutputObject,
-    BinaryValueObject,
-)
-from tests.dummy.BAC0.device import Device
-from tests.dummy.generic.device_variables.constant_variable import (
-    ConstantVariable,
-)
+from tests.dummy_device import DummyDevice
 
 BACNET_SERVER_IP = "127.0.0.1"
 
@@ -194,34 +183,16 @@ def device_data(unused_tcp_port_factory) -> list[DeviceData]:
     return devices
 
 
-def create_bacnet_server(data: DeviceData):
-    device = Device(data.device_ip, data.device_port, data.device_id)
-
+def create_bacnet_server(data: DeviceData) -> DummyDevice:
+    device = DummyDevice(data.device_ip, data.device_port, data.device_id)
     for object in data.object_data:
-        match object.object_type:
-            case "analog-output":
-                creation_func = AnalogOutputObject
-            case "analog-input":
-                creation_func = AnalogInputObject
-            case "analog-value":
-                creation_func = AnalogValueObject
-            case "binary-output":
-                creation_func = BinaryOutputObject
-            case "binary-input":
-                creation_func = BinaryInputObject
-            case "binary-value":
-                creation_func = BinaryValueObject
-            case _:
-                pytest.fail(f"Unrecognised object_type: {object.object_type}")
-
-        device.create_object(
-            object.pv,
-            "Placeholder Description",
+        device.add_object(
+            object.object_type,
             object.object_instance,
-            ConstantVariable(object.pv, object.expected_value),
-            creation_func,
+            object.pv,
+            object.expected_value,
+            "Placeholder Description",
         )
-
     return device
 
 

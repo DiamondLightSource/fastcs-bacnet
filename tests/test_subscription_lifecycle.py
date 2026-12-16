@@ -40,7 +40,7 @@ from tests.conftest import (
     bac0_client,
     create_bacnet_server,
 )
-from tests.dummy.BAC0.device import Device
+from tests.dummy_device import DummyDevice
 
 OBJECT_NAME = "OBJ"
 DEVICE_ID = 600
@@ -62,7 +62,7 @@ class Setup:
     """A client subscribed to one object on a dummy device"""
 
     port: int
-    server: Device
+    server: DummyDevice
     client: BacnetClient
     subscription: ObjectSubscription
     device: DeviceSubscription
@@ -77,7 +77,7 @@ class Setup:
         return self.client._bac0.this_application.app._cov_contexts  # type: ignore[attr-defined]
 
 
-def make_server(port: int) -> Device:
+def make_server(port: int) -> DummyDevice:
     return create_bacnet_server(
         DeviceData(
             "Device",
@@ -100,7 +100,7 @@ async def wait_until(condition: Callable[[], bool], timeout: float, what: str):
 async def deliveries_of(setup: Setup, value: float, wait: float = 0.5) -> int:
     """Set the object's value on the device, and count how often it is delivered"""
     setup.deliveries.clear()
-    setup.server._bac0_device[OBJECT_NAME].presentValue = value  # type: ignore[index]
+    setup.server.set_value(OBJECT_NAME, value)
     await asyncio.sleep(wait)
     return setup.deliveries.count(value)
 
@@ -119,7 +119,7 @@ async def restart_as_on_iam(setup: Setup):
 
 def send_iam(setup: Setup):
     """Make the device send an I-Am to the client, as a device does when it starts"""
-    setup.server._bac0_device.this_application.app.i_am(  # type: ignore[attr-defined]
+    setup.server.bac0.this_application.app.i_am(  # type: ignore[attr-defined]
         Address(f"{BACNET_SERVER_IP}:{CLIENT_PORT}")
     )
 

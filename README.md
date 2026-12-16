@@ -385,5 +385,48 @@ The tests run dummy BACnet devices on the local machine, so they need no BMS
 network. A few tests in `tests/test_bacnet.py` need a network interface with an
 IPv4 address, and fail without one.
 
+### Running the IOC against a dummy device
+
+`tests/dummy_device.py` can also run a dummy BACnet device to try the IOC
+against, with no BMS network. It is device 456 at 127.0.0.2, with three objects
+whose values change every 5 seconds, so the IOC receives CoV updates:
+
+```console
+$ uv run python -m tests.dummy_device
+```
+
+The IOC and the device both need BACnet's port, 47808, so the device is at
+127.0.0.2 and the IOC at 127.0.0.1. Both are this machine on Linux, where all of
+127.0.0.0/8 is the loopback interface. In another terminal, make a Device to IP
+mapping file, `dummy_ip_map.csv`:
+
+```csv
+device,ip,description
+456,127.0.0.2,Dummy device
+```
+
+and a mapping file, `dummy_mapping.csv`:
+
+```csv
+Device,Device description,Type,Instance,Object BACnet name,Object description,EPICS name
+456,Dummy device,0,0,Temperature,,DUMMY:Temperature
+456,Dummy device,2,1,Setpoint,,DUMMY:Setpoint
+456,Dummy device,3,2,Running,,DUMMY:Running
+```
+
+Then serve them, with BACnet and Channel Access both on 127.0.0.1:
+
+```console
+$ uv run fastcs-bacnet serve dummy_mapping.csv dummy_ip_map.csv 1234 \
+    --bacnet-network 127.0.0.0/8 --ca-network 127.0.0.0/8
+```
+
+and, in a third terminal, read the PVs, which change every 5 seconds:
+
+```console
+$ export EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO
+$ camonitor DUMMY:Temperature DUMMY:Setpoint DUMMY:Running
+```
+
 Releases are made by pushing a git tag, which builds and publishes the container
 image.
